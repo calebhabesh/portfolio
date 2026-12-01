@@ -192,10 +192,10 @@ export const projects: ProjectItem[] = [
       },
       {
         src: "/projects/linewatch-station-details.webp",
-        alt: "Union station details with source-labeled TTC subway arrivals and surface connections",
+        alt: "Union station details with service and accessibility alerts, connected GO, UP Express, and VIA Rail networks, and source-labeled TTC subway arrivals",
         caption: "Station details and source-labeled arrivals",
         width: 1120,
-        height: 1792,
+        height: 1930,
       },
       {
         src: "/projects/linewatch-regional-dashboard.webp",
