@@ -86,6 +86,13 @@ export const projects: ProjectItem[] = [
         height: 3771,
       },
       {
+        src: "/projects/doorlink-enclosure-labeled.jpg",
+        alt: "Mounted doorbell with labels for the camera, motion sensor, status light, doorbell button, speaker grille, charge light, ABS enclosure, hidden left-side microphone port, and hidden underside USB-C port",
+        caption: "Labeled doorbell enclosure",
+        width: 1800,
+        height: 1443,
+      },
+      {
         src: "/projects/doorlink-pcb.jpg",
         alt: "Doorlink Rev C circuit board fitted inside its doorbell enclosure",
         caption: "Rev C board in the doorbell enclosure",
