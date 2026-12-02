@@ -144,7 +144,7 @@ export const projects: ProjectItem[] = [
     title: "LineWatchTO",
     descriptor: "Transit Reliability Platform",
     category: "Transit intelligence · full stack",
-    dates: "May 2026 – Nov 2026",
+    dates: "May 2026 – Dec 2026",
     status: "Live",
     summary:
       "A transit dashboard for TTC, GO Transit, and UP Express riders, purpose-built for both desktop web and an installable mobile PWA. It maps service alerts, planned closures, station arrivals, and disruptions affecting saved commutes, clearly labeling outdated data, scheduled arrivals, unavailable information, and demo data.",
