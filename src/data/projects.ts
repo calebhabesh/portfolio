@@ -67,7 +67,7 @@ export const projects: ProjectItem[] = [
       {
         heading: "In Daily Use",
         detail:
-          "The doorbell is mounted and in active use at home. Over six weeks, it delivered all 35 visitor photos with a 2.9-second median from press alert to stored image. It ran 11 weeks on a partial battery charge, and its firmware now updates over Wi-Fi with signed images and automatic rollback, so the enclosure stays closed.",
+          "The doorbell is mounted and in active use at home. Over six weeks, it delivered all 35 visitor photos with a 2.9-second median from press alert to stored image. It ran 11 weeks on three-quarters of a charge, and its firmware now updates over Wi-Fi with signed images and automatic rollback, so the enclosure stays closed.",
       },
       {
         heading: "Household Alerts",
