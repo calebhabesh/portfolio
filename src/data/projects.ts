@@ -49,7 +49,7 @@ export const projects: ProjectItem[] = [
     title: "Doorlink",
     descriptor: "Custom-PCB Smart Doorbell",
     category: "Embedded systems · self-hosted IoT",
-    dates: "May 2026 – Sept 2026",
+    dates: "May 2026 – Dec 2026",
     status: "Live · Privately self-hosted",
     summary:
       "A privately self-hosted smart doorbell in daily use, with a hand-assembled, custom-designed PCB built around the ESP32-S3-WROOM-1 module and a Raspberry Pi 4B gateway. When a visitor presses the button, the device wakes, captures and uploads an image, triggers an ntfy notification, and returns to deep sleep. The dashboard also supports recorded voice replies.",
@@ -67,7 +67,7 @@ export const projects: ProjectItem[] = [
       {
         heading: "In Daily Use",
         detail:
-          "The doorbell is mounted and in active use at home. Over six weeks, it delivered all 35 visitor photos with a 2.9-second median from press alert to stored image. Over its first four weeks and 97 button presses, it drew an estimated average of under 1 mA, projecting to roughly 12 weeks of battery life per charge.",
+          "The doorbell is mounted and in active use at home. Over six weeks, it delivered all 35 visitor photos with a 2.9-second median from press alert to stored image. It ran 11 weeks on a partial battery charge, and its firmware now updates over Wi-Fi with signed images and automatic rollback, so the enclosure stays closed.",
       },
       {
         heading: "Household Alerts",
