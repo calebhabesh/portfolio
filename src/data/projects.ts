@@ -167,7 +167,7 @@ export const projects: ProjectItem[] = [
       {
         heading: "Delivery Pipeline",
         detail:
-          "GitHub Actions runs frontend and backend checks and publishes ARM64 Docker images to GitHub Container Registry (GHCR). When checks pass on main, releases deploy automatically, with a database backup first and smoke tests against the public site afterward.",
+          "GitHub Actions runs frontend and backend checks and publishes ARM64 Docker images to GitHub Container Registry (GHCR). When checks pass on main, each release starts on a private staging site first, then deploys automatically, with a database backup before and smoke tests against the public site afterward. Riskier changes, such as database migrations and sign-in, wait on staging for my approval.",
       },
       {
         heading: "Production Hosting",
