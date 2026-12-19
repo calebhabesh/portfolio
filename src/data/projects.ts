@@ -67,7 +67,7 @@ export const projects: ProjectItem[] = [
       {
         heading: "In Daily Use",
         detail:
-          "The doorbell is mounted and in active use at home. Over six weeks, it delivered all 35 visitor photos with a 2.9-second median from press alert to stored image. It ran 11 weeks on three-quarters of a charge, and its firmware updates over Wi-Fi with signed images and automatic rollback, six releases so far, so the enclosure stays closed.",
+          "The doorbell is mounted and in active use at home. Over six weeks, it delivered all 35 visitor photos with a 2.9-second median from press alert to stored image. It ran 11 weeks on three-quarters of a charge, and its firmware updates over Wi-Fi with signed images and automatic rollback, eight releases so far, so the enclosure stays closed.",
       },
       {
         heading: "Household Alerts",
@@ -202,7 +202,7 @@ export const projects: ProjectItem[] = [
         alt: "Union station details with disruption and access outage summaries, connected GO, UP Express, and VIA Rail networks, station amenities, and source-labeled live TTC subway arrivals",
         caption: "Station details and source-labeled arrivals",
         width: 1120,
-        height: 1932,
+        height: 1930,
       },
       {
         src: "/projects/linewatch-regional-dashboard.webp",
