@@ -67,7 +67,7 @@ export const projects: ProjectItem[] = [
       {
         heading: "In Daily Use",
         detail:
-          "The doorbell is mounted and in active use at home. Over six weeks, it delivered all 35 visitor photos with a 2.9-second median from press alert to stored image. It ran 11 weeks on three-quarters of a charge, and its firmware now updates over Wi-Fi with signed images and automatic rollback, so the enclosure stays closed.",
+          "The doorbell is mounted and in active use at home. Over six weeks, it delivered all 35 visitor photos with a 2.9-second median from press alert to stored image. It ran 11 weeks on three-quarters of a charge, and its firmware updates over Wi-Fi with signed images and automatic rollback, six releases so far, so the enclosure stays closed.",
       },
       {
         heading: "Household Alerts",
@@ -331,7 +331,7 @@ export const projects: ProjectItem[] = [
     dates: "Aug 2026 – Nov 2026",
     status: "Live",
     summary:
-      "An NBA analytics site for exploring and comparing players and teams, with box scores back to 1983–84 and season totals back to 1946–47, 1.29 million player-game rows in all. Every number traces to a source version and a cutoff date, every research model is tested on seasons it never saw, and a win-probability model is graded after every game.",
+      "An NBA analytics site for exploring and comparing players and teams, with box scores back to 1983–84 and season totals back to 1946–47, 1.29 million player-game rows in all. Every number traces to a source version and a cutoff date, every research model is tested on seasons it never saw, and a win-probability model is being graded on the 2026–27 season as it is played.",
     evidence: [
       {
         heading: "Versioned Warehouse",
