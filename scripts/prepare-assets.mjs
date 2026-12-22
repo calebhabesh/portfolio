@@ -17,7 +17,12 @@ for (const step of [
   {
     name: "textures", script: "scripts/generate-emblem-textures.mjs",
     inputs: ["models/emblem/lion_emblem.optimized.glb", "src/emblem-textures.js"],
-    outputs: ["src/assets/emblem-textures"],
+    outputs: ["078930", "a55a44", "da121a", "fcdd09", "normal", "roughness"].map((name) => `src/assets/emblem-textures/${name}.webp`),
+  },
+  {
+    name: "relief", script: "scripts/generate-emblem-relief.mjs",
+    inputs: ["models/emblem/lion_emblem.optimized.glb"],
+    outputs: ["src/assets/emblem-textures/relief-front.webp", "src/assets/emblem-textures/relief-back.webp"],
   },
   {
     name: "paper", script: "scripts/generate-paper-grain.mjs",

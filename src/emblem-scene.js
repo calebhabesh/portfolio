@@ -10,6 +10,12 @@ import {
 } from "./emblem-textures.js";
 
 const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
+// Render at 2x. Standard displays scale it down, which smooths the bevels and
+// grass while they move; high-density displays already need it. A device that
+// cannot keep up drops to its own density.
+const RENDER_PIXEL_RATIO = 2;
+const SLOW_FRAME_SECONDS = 1 / 40;
+const SLOW_FRAME_LIMIT = 30;
 const MODEL_HEIGHT = 1.94;
 const MODEL_CENTER_Y = 0;
 const GROUND_Y = -0.89;
@@ -26,22 +32,6 @@ const RETURN_DAMPING = 2.6;
 const MAX_RETURN_ACCELERATION = 16.0;
 const AMBIENT_ANGULAR_VELOCITY = new THREE.Vector3(0, 0.4, 0);
 const CRUISE_ANGULAR_SPEED = AMBIENT_ANGULAR_VELOCITY.length();
-
-function createShadowTexture() {
-  const shadowCanvas = document.createElement("canvas");
-  shadowCanvas.width = 256;
-  shadowCanvas.height = 128;
-  const context = shadowCanvas.getContext("2d");
-  const gradient = context.createRadialGradient(128, 64, 5, 128, 64, 122);
-  gradient.addColorStop(0, "rgba(5, 15, 10, .34)");
-  gradient.addColorStop(0.46, "rgba(5, 15, 10, .16)");
-  gradient.addColorStop(1, "rgba(5, 15, 10, 0)");
-  context.fillStyle = gradient;
-  context.fillRect(0, 0, 256, 128);
-  const texture = new THREE.CanvasTexture(shadowCanvas);
-  texture.colorSpace = THREE.SRGBColorSpace;
-  return texture;
-}
 
 function measureModelSafetyRadius(model, emblem) {
   emblem.updateWorldMatrix(true, true);
@@ -107,7 +97,9 @@ export async function initEmblemScene(stage, assets) {
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.toneMappingExposure = document.documentElement.dataset.theme === "dark" ? 1.18 : 1.08;
   renderer.setClearColor(0x000000, 0);
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2.0));
+  let pixelRatio = RENDER_PIXEL_RATIO;
+  let slowFrames = 0;
+  renderer.setPixelRatio(pixelRatio);
 
   const scene = new THREE.Scene();
   const camera = new THREE.PerspectiveCamera(28, 1, 0.1, 50);
@@ -140,18 +132,6 @@ export async function initEmblemScene(stage, assets) {
   scene.environment = studioEnv;
   scene.environmentRotation.set(0, -0.22, 0);
 
-  const shadowTexture = createShadowTexture();
-  const shadowMaterial = new THREE.MeshBasicMaterial({
-    map: shadowTexture,
-    transparent: true,
-    depthWrite: false,
-    opacity: document.documentElement.dataset.theme === "dark" ? 0.4 : 0.62,
-  });
-  const shadow = new THREE.Mesh(new THREE.PlaneGeometry(2.5, 0.95), shadowMaterial);
-  shadow.rotation.x = -Math.PI / 2;
-  shadow.position.set(0, GROUND_Y + 0.003, 0.02);
-  scene.add(shadow);
-
   const emblem = new THREE.Group();
   scene.add(emblem);
 
@@ -170,7 +150,11 @@ export async function initEmblemScene(stage, assets) {
     const texture = new THREE.Texture(image);
     texture.wrapS = texture.wrapT = THREE.RepeatWrapping;
     texture.needsUpdate = true;
-    if (name === "normal") textures.relicNormal = texture;
+    if (name.startsWith("relief-")) {
+      texture.wrapS = texture.wrapT = THREE.ClampToEdgeWrapping;
+      texture.anisotropy = 4;
+      textures[name === "relief-front" ? "reliefFront" : "reliefBack"] = texture;
+    } else if (name === "normal") textures.relicNormal = texture;
     else if (name === "roughness") textures.relicRoughness = texture;
     else {
       texture.colorSpace = THREE.SRGBColorSpace;
@@ -417,12 +401,17 @@ export async function initEmblemScene(stage, assets) {
   function resize() {
     const width = Math.max(1, stage.clientWidth);
     const height = Math.max(1, stage.clientHeight);
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2.0));
-    renderer.setSize(width, height, false);
+    renderer.setPixelRatio(pixelRatio);
+    // The canvas overhangs the stage so the soil is not cut off. Frame the
+    // camera by the stage itself, then reveal the extra margin around it.
+    const canvasWidth = Math.max(1, canvas.clientWidth);
+    const canvasHeight = Math.max(1, canvas.clientHeight);
+    renderer.setSize(canvasWidth, canvasHeight, false);
     camera.aspect = width / height;
+    camera.setViewOffset(width, height, canvas.offsetLeft, canvas.offsetTop, canvasWidth, canvasHeight);
     camera.fov = width < 520 ? 30 : 27;
     camera.position.z = width < 520 ? 4.8 : 4.4;
-    camera.zoom = window.matchMedia("(min-width: 769px)").matches ? 1.08 : 1.06;
+    camera.zoom = window.matchMedia("(min-width: 769px)").matches ? 1.08 : 1;
     camera.updateProjectionMatrix();
   }
 
@@ -461,6 +450,16 @@ export async function initEmblemScene(stage, assets) {
     const delta = Math.min(0.05, Math.max(0.001, (now - previousTime) / 1000));
     previousTime = now;
     if (!isVisible || document.hidden) return;
+
+    const devicePixelRatio = Math.min(window.devicePixelRatio, RENDER_PIXEL_RATIO);
+    if (pixelRatio > devicePixelRatio) {
+      // Count sustained slowness, forgiving the odd hitch.
+      slowFrames = Math.max(0, slowFrames + (delta > SLOW_FRAME_SECONDS ? 1 : -1));
+      if (slowFrames > SLOW_FRAME_LIMIT) {
+        pixelRatio = devicePixelRatio;
+        resize();
+      }
+    }
 
     if (!reducedMotion.matches) {
       if (!motion.dragging) {
@@ -613,7 +612,6 @@ export async function initEmblemScene(stage, assets) {
     const theme = event.detail?.theme || document.documentElement.dataset.theme;
     grass?.setTheme(theme);
     renderer.toneMappingExposure = theme === "dark" ? 1.18 : 1.08;
-    shadowMaterial.opacity = theme === "dark" ? 0.4 : 0.62;
     ambient.intensity = theme === "dark" ? 1.2 : 1.35;
     rim.intensity = theme === "dark" ? 1.4 : 1.2;
   }
@@ -630,12 +628,11 @@ export async function initEmblemScene(stage, assets) {
     studioEnv?.dispose();
     textures?.relicNormal?.dispose();
     textures?.relicRoughness?.dispose();
+    textures?.reliefFront?.dispose();
+    textures?.reliefBack?.dispose();
     if (textures?.albedoCache) {
       Object.values(textures.albedoCache).forEach((tex) => tex?.dispose());
     }
-    shadow?.geometry?.dispose();
-    shadowMaterial?.dispose();
-    shadowTexture?.dispose();
     model?.traverse((object) => {
       if (!object.isMesh) return;
       object.geometry?.dispose();

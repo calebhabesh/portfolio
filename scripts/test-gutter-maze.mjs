@@ -3,6 +3,7 @@ import { spawn } from "node:child_process";
 import { createServer } from "node:net";
 import { chromium } from "playwright-core";
 import { createMazeSearch, generateMaze } from "../src/maze-pathfinding.js";
+import { exploredTints } from "../src/gutter-maze.js";
 import { mkdir } from "node:fs/promises";
 
 const port = await new Promise(resolve => {
@@ -33,6 +34,7 @@ async function checkRoundFade(page) {
     return {
       boundaryOpacity,
       drawingOpacity: Number(getComputedStyle(course.querySelector(".gutter-maze-drawing")).opacity),
+      glowOpacity: Number(getComputedStyle(course.querySelector(".gutter-maze-glow")).opacity),
       searchOpacity: Number(getComputedStyle(course.querySelector(".gutter-maze-search")).opacity),
       lightOpacity: Number(getComputedStyle(course, "::before").opacity),
     };
@@ -41,6 +43,7 @@ async function checkRoundFade(page) {
     assert.equal(layer.boundaryOpacity, 0.5, "Chalk boundaries must stay visible through round fades");
     assert.ok(layer.drawingOpacity > 0 && layer.drawingOpacity < 1, "The maze must keep its round fade.");
     assert.equal(layer.searchOpacity, layer.drawingOpacity, "Search cells must fade with the maze");
+    assert.equal(layer.glowOpacity, layer.drawingOpacity, "The lantern and winning run must fade with the maze");
     assert.equal(layer.lightOpacity, layer.drawingOpacity, "The gutter light must fade with the maze");
   }
 }
@@ -249,8 +252,11 @@ try {
       return { activeOpacity: parseFloat(style.getPropertyValue("--maze-active-cell-opacity")),
         frontierOpacity: parseFloat(style.getPropertyValue("--maze-frontier-opacity")),
         exploredOpacity: parseFloat(style.getPropertyValue("--maze-explored-opacity")),
-        frontierColor: style.getPropertyValue("--maze-frontier").trim(), exploredColor: style.getPropertyValue("--maze-explored").trim() };
+        frontierColor: style.getPropertyValue("--maze-frontier").trim(), exploredStops: ["start", "middle", "end"].map(name => style.getPropertyValue(`--maze-explored-${name}`).trim()) };
     });
+    const exploredColors = exploredTints(searchStyle.exploredStops);
+    assert.deepEqual([exploredColors[0], exploredColors.at(-1)], [searchStyle.exploredStops[0], searchStyle.exploredStops[2]],
+      "Explored cells must span the full green-to-red descent.");
     const { activeOpacity, frontierOpacity, exploredOpacity } = searchStyle;
     const searchFrames = await page.evaluate(round => window.mazeProbe.frames.filter(frame => frame.round === round && frame.state === "searching"), round);
     assert.ok(searchFrames.every(frame => frame.highlights.length <= 1),
@@ -310,8 +316,8 @@ try {
       }
       assert.ok(completedFadeIns > 0 && completedFadeOuts > 0, "Both sides must show gradual yellow fade-ins and fade-outs.");
     }
-    const reveals = await page.evaluate(({ round, color }) => window.mazeProbe.reveals.filter(reveal => reveal.round === round && reveal.color === color),
-      { round, color: searchStyle.exploredColor });
+    const reveals = await page.evaluate(({ round, colors }) => window.mazeProbe.reveals.filter(reveal => reveal.round === round && colors.includes(reveal.color)),
+      { round, colors: exploredColors });
     for (const side of ["left", "right"]) {
       const times = [...new Set(reveals.filter(reveal => reveal.side === side).map(reveal => reveal.at))];
       assert.ok(times.length >= 3, "Search progress must appear in multiple batches.");
@@ -480,9 +486,23 @@ try {
         assert.equal(course.pathAnimation, "none", "Only the loser's maze walls flash red.");
       }
     }
+    const runs = await page.locator(".gutter-maze-course").evaluateAll(courses => courses.map(course =>
+      [...course.querySelectorAll(".gutter-maze-runner")].filter(cell => Number(cell.style.opacity) > 0)
+        .map(cell => cell.style.transform.match(/[\d.]+/g).map(Number))));
+    for (const [index, cells] of runs.entries()) {
+      const { maze, search } = expected[index];
+      if (search.expanded !== firstFinish) { assert.equal(cells.length, 0, "Only the winner runs its route."); continue; }
+      assert.ok(cells.length > 0, "The winner's route must light up from its start.");
+      for (const [x, y] of cells) assert.ok(search.path.includes(Math.round(y / unit) * maze.columns + Math.round(x / unit)),
+        "The run must stay on the genuine optimal path.");
+    }
     await page.clock.runFor(2200);
     assert.equal(await root.getAttribute("data-state"), "celebrating", "Keep the result on screen for the longer hold.");
     assert.equal(await root.getAttribute("data-round"), round);
+    // CSS animations run in real time while the page clock is virtual, so a slow
+    // screenshot can outlast the flash. Seek it to the clock's 2550ms instead.
+    await page.locator('.gutter-maze-course[data-outcome="win"] .gutter-maze-solution').first()
+      .evaluate(path => { for (const animation of path.getAnimations()) animation.currentTime = 2550; });
     const heldPath = await page.locator('.gutter-maze-course[data-outcome="win"] .gutter-maze-solution').evaluate(path => ({
       opacity: Number(getComputedStyle(path).opacity),
       target: parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--maze-path-opacity")),
@@ -546,12 +566,12 @@ try {
     });
     assert.ok(activeStyle.opacity > Math.max(frontierOpacity, exploredOpacity),
       "The navigating square must stand out from explored cells and frontier branches.");
-    assert.ok(fills.some(fill => fill.color === searchStyle.exploredColor && Math.abs(fill.opacity - exploredOpacity) < 0.001),
+    assert.ok(fills.some(fill => exploredColors.includes(fill.color) && Math.abs(fill.opacity - exploredOpacity) < 0.001),
       "Explored cells must reach their stronger theme-specific opacity.");
     assert.ok(fills.some(fill => fill.color === activeStyle.color && Math.abs(fill.opacity - activeStyle.opacity) < 0.001),
       "Both themes must render an apparent navigating square during search.");
     assert.ok(fills.every(fill => fill.opacity <= (fill.color === activeStyle.color ? activeStyle.opacity
-      : fill.color === searchStyle.exploredColor ? exploredOpacity : frontierOpacity)),
+      : exploredColors.includes(fill.color) ? exploredOpacity : frontierOpacity)),
       "Only the navigating square should receive stronger emphasis.");
     for (const fill of fills) {
       near(fill.x - 1, Math.round((fill.x - 1) / fill.unit) * fill.unit, "Green fills must stay on lattice columns");

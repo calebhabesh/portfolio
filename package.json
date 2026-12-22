@@ -33,6 +33,7 @@
     "check:full": "node scripts/check.mjs --full",
     "weather:model": "blender --background --python scripts/weather-emblem.py && npm run optimize:model",
     "generate:textures": "node scripts/generate-emblem-textures.mjs",
+    "generate:relief": "node scripts/generate-emblem-relief.mjs",
     "generate:paper": "node scripts/generate-paper-grain.mjs",
     "generate:crumple": "node scripts/generate-paper-crumple.mjs",
     "pack:emblem": "node scripts/pack-emblem-assets.mjs"

@@ -1,7 +1,10 @@
 import * as THREE from "three";
+import { createEarthMound, EMBLEM_SHADOW_GLSL, heapHeight, plantingSpot } from "./earth-mound.js";
 
 const UP = new THREE.Vector3(0, 1, 0);
 const BLADE_COUNT = 9;
+// One blade per tuft is a taller stalk that can carry a seed head.
+const STALK_INDEX = 4;
 const PACKED_BEND_ATTRIBUTE_COUNT = Math.ceil(BLADE_COUNT / 2);
 const PROBE_LEVELS = [0.1, 0.3, 0.5, 0.7, 0.9];
 const COLLISION_RADIUS = 0.08;
@@ -317,7 +320,7 @@ export function createSignedDistanceField(collider) {
 
 function createTuftGeometry() {
   const random = seededRandom(70121);
-  const segmentCount = 4;
+  const segmentCount = 6;
   const positions = [];
   const normals = [];
   const uvs = [];
@@ -338,8 +341,9 @@ function createTuftGeometry() {
     const rootRadius = 0.015 + random() * 0.105;
     const rootX = Math.cos(angle) * rootRadius;
     const rootZ = Math.sin(angle) * rootRadius;
-    const bladeHeight = 0.78 + random() * 0.32;
-    // Chunkier stylized blade: ~2.5x wider for screen-space clarity
+    const isStalk = bladeIndex === STALK_INDEX;
+    const bladeHeight = (0.78 + random() * 0.32) * (isStalk ? 1.16 : 1);
+    // Slightly wider than life so the veins survive at the hero's size.
     const bladeWidth = 0.038 + random() * 0.022;
     const leanAmount = 0.08 + random() * 0.12;
     const vertexOffset = positions.length / 3;
@@ -356,9 +360,9 @@ function createTuftGeometry() {
       const curve = heightRatio * heightRatio;
       const centerX = rootX + leanX * leanAmount * curve;
       const centerZ = rootZ + leanZ * leanAmount * curve;
-      // Stylized blade profile: sturdy base, wide lush body, and a defined tip that avoids sub-pixel pinching
+      // Sturdy base, full body, and a fine but not sub-pixel tip.
       const baseFlare = 0.65 + 0.35 * Math.min(1, heightRatio * 3.0);
-      const taper = Math.max(0.24, 1.0 - 0.76 * Math.pow(heightRatio, 1.35));
+      const taper = isStalk ? 1 : Math.max(0.1, 1.0 - 0.9 * Math.pow(heightRatio, 1.7));
       const halfWidth = bladeWidth * baseFlare * taper * 0.5;
       const y = bladeHeight * heightRatio;
 
@@ -403,7 +407,7 @@ function createTuftGeometry() {
   return { geometry, bladeTemplates };
 }
 
-function createGrassMaterial(timeUniform, colorUniforms) {
+function createGrassMaterial(timeUniform, colorUniforms, emblemAxis) {
   const material = new THREE.MeshBasicMaterial({
     color: 0xffffff,
     side: THREE.DoubleSide,
@@ -412,6 +416,7 @@ function createGrassMaterial(timeUniform, colorUniforms) {
 
   material.onBeforeCompile = (shader) => {
     shader.uniforms.uGrassTime = timeUniform;
+    shader.uniforms.uEmblemAxis = emblemAxis;
     shader.uniforms.uGrassBaseColor = colorUniforms.base;
     shader.uniforms.uGrassTipColor = colorUniforms.tip;
     shader.vertexShader = shader.vertexShader
@@ -428,8 +433,11 @@ function createGrassMaterial(timeUniform, colorUniforms) {
         attribute vec4 instanceBend4;
         attribute float instancePhase;
         varying float vGrassHeight;
-        varying float vGrassVariation;
         varying vec2 vGrassUv;
+        varying vec2 vGrassGround;
+        varying vec2 vGrassNormal;
+        varying float vGrassSeed;
+        varying float vGrassStalk;
 
         vec2 getGrassBend(float bladeIndex) {
           if (bladeIndex < 0.5) return instanceBend0.xy;
@@ -466,7 +474,10 @@ function createGrassMaterial(timeUniform, colorUniforms) {
         transformed.z += (grassBend.y + crossWind + fineWind * 0.45) * bendWeight;
         vGrassHeight = grassHeight;
         vGrassUv = uv;
-        vGrassVariation = 0.92 + 0.08 * sin(instancePhase * 2.37);`,
+        vGrassGround = (instanceMatrix * vec4(transformed, 1.0)).xz;
+        vGrassNormal = (mat3(instanceMatrix) * vec3(normal.x, 0.0, normal.z)).xz;
+        vGrassSeed = fract(sin(instancePhase * 12.9898 + grassBladeIndex * 78.233) * 43758.5453);
+        vGrassStalk = 1.0 - step(0.5, abs(grassBladeIndex - ${STALK_INDEX}.0));`,
       );
     shader.fragmentShader = shader.fragmentShader
       .replace(
@@ -475,21 +486,77 @@ function createGrassMaterial(timeUniform, colorUniforms) {
         uniform vec3 uGrassBaseColor;
         uniform vec3 uGrassTipColor;
         varying float vGrassHeight;
-        varying float vGrassVariation;
-        varying vec2 vGrassUv;`,
+        varying vec2 vGrassUv;
+        varying vec2 vGrassGround;
+        varying vec2 vGrassNormal;
+        varying float vGrassSeed;
+        varying float vGrassStalk;
+        ${EMBLEM_SHADOW_GLSL}
+
+        float grassHash(vec2 p) {
+          return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
+        }
+        float grassNoise(vec2 p) {
+          vec2 cell = floor(p);
+          vec2 f = fract(p);
+          f = f * f * (3.0 - 2.0 * f);
+          return mix(
+            mix(grassHash(cell), grassHash(cell + vec2(1.0, 0.0)), f.x),
+            mix(grassHash(cell + vec2(0.0, 1.0)), grassHash(cell + vec2(1.0, 1.0)), f.x),
+            f.y
+          );
+        }`,
       )
       .replace(
         "#include <color_fragment>",
         `#include <color_fragment>
-        float bladeLight = mix(0.74, 1.14, smoothstep(0.02, 1.0, vGrassHeight));
-        float edgeFactor = abs(vGrassUv.x - 0.5) * 2.0;
-        float centerCrease = 1.0 - pow(edgeFactor, 1.8) * 0.18;
-        float rimGlow = 0.96 + 0.12 * smoothstep(0.65, 1.0, edgeFactor);
-        vec3 bladeColor = mix(uGrassBaseColor, uGrassTipColor, pow(vGrassHeight, 0.88));
-        diffuseColor.rgb = bladeColor * (bladeLight * centerCrease * rimGlow) * vGrassVariation;`,
+        float across = (vGrassUv.x - 0.5) * 2.0;
+        float edgeFactor = abs(across);
+        // The stalk is wide enough for a seed head. Trim it back to a thin
+        // stem below the head. Only about one tuft in five has seeded; the rest
+        // of the stalks taper like ordinary blades.
+        float seeded = vGrassStalk * step(0.8, fract(vGrassSeed * 7.31));
+        float head = seeded * smoothstep(0.66, 0.70, vGrassHeight);
+        float husk = abs(fract(vGrassHeight * 34.0 - edgeFactor * 0.9 + vGrassSeed * 5.0) - 0.5) * 2.0;
+        if (vGrassStalk > 0.5) {
+          float headWidth = 1.0 - smoothstep(0.80, 1.0, vGrassHeight) * 0.75;
+          float stem = 0.36 * (1.0 - smoothstep(0.5, 1.0, vGrassHeight) * 0.7);
+          float outline = mix(stem, headWidth * (0.44 + 0.12 * husk), head);
+          if (edgeFactor > outline) discard;
+        }
+
+        // Long parallel veins, broken up along the blade like dry fiber.
+        float fiber = grassNoise(vec2(vGrassUv.x * 9.0 + vGrassSeed * 40.0, vGrassHeight * 5.0));
+        float veins = 0.5 + 0.5 * sin(vGrassUv.x * 34.0 + fiber * 3.0);
+        // Fade detail finer than a pixel so distant blades do not shimmer.
+        float detail = 1.0 - smoothstep(0.12, 0.42, fwidth(vGrassUv.x));
+        float blotch = grassNoise(vec2(vGrassUv.x * 2.2 + vGrassSeed * 17.0, vGrassHeight * 8.0 + vGrassSeed * 31.0));
+        float midrib = 1.0 - smoothstep(0.04, 0.24, edgeFactor);
+
+        // Each blade dries at its own rate: some stay olive, others go russet.
+        float dryness = clamp(vGrassHeight * 1.15 + 0.12 + (vGrassSeed - 0.5) * 0.75 + (blotch - 0.5) * 0.35, 0.0, 1.0);
+        vec3 bladeColor = mix(uGrassBaseColor, uGrassTipColor, dryness);
+        vec3 russet = uGrassTipColor * vec3(0.80, 0.56, 0.42);
+        bladeColor = mix(bladeColor, russet, smoothstep(0.80, 1.0, fract(vGrassSeed * 3.7)) * 0.62);
+        bladeColor = mix(bladeColor, russet, smoothstep(0.80, 1.0, vGrassHeight) * blotch * 0.7);
+        bladeColor *= mix(1.0, 0.80 + 0.32 * veins, detail);
+        bladeColor *= 1.0 + midrib * 0.16 * detail;
+        bladeColor *= 0.86 + 0.26 * blotch;
+        bladeColor = mix(bladeColor, mix(uGrassTipColor, russet, 0.3) * (0.84 + husk * 0.22), head * 0.85);
+
+        // Thin blades glow with light from either side; a folded cross-section
+        // keeps one half brighter, giving each blade some body.
+        vec2 sunDirection = normalize(vec2(-0.55, 0.62));
+        vec2 bladeNormal = normalize(vGrassNormal);
+        float facing = abs(dot(bladeNormal, sunDirection));
+        float fold = across * dot(vec2(bladeNormal.y, -bladeNormal.x), sunDirection);
+        float bladeLight = 0.72 + facing * 0.34 + fold * 0.20;
+        float rootShade = mix(0.30, 1.12, smoothstep(0.0, 0.62, vGrassHeight));
+        float contact = 1.0 - 0.55 * emblemShadow(vGrassGround) * (1.0 - vGrassHeight * 0.65);
+        diffuseColor.rgb = bladeColor * bladeLight * rootShade * contact;`,
       );
   };
-  material.customProgramCacheKey = () => "portfolio-fluffy-grass-v4";
+  material.customProgramCacheKey = () => "portfolio-savanna-grass-v5";
   return material;
 }
 
@@ -513,11 +580,14 @@ export function createGrassField(scene, collider, groundY, distanceField) {
   geometry.setAttribute("instancePhase", phaseAttribute);
 
   const timeUniform = { value: 0 };
+  const emblemAxis = { value: new THREE.Vector2(1, 0) };
+  const axisVector = new THREE.Vector3();
+  const mound = createEarthMound(scene, groundY, emblemAxis, seededRandom(90217));
   const colorUniforms = {
     base: { value: new THREE.Color(0x52662e) },
     tip: { value: new THREE.Color(0xc0a957) },
   };
-  const material = createGrassMaterial(timeUniform, colorUniforms);
+  const material = createGrassMaterial(timeUniform, colorUniforms, emblemAxis);
   const mesh = new THREE.InstancedMesh(geometry, material, tuftCount);
   mesh.instanceMatrix.setUsage(THREE.StaticDrawUsage);
   mesh.frustumCulled = false;
@@ -535,11 +605,15 @@ export function createGrassField(scene, collider, groundY, distanceField) {
     const fieldAngle = index * Math.PI * (3 - Math.sqrt(5)) + (random() - 0.5) * 0.2;
     const fieldRadius = Math.sqrt((index + 0.45) / tuftCount);
     const edgeTaper = THREE.MathUtils.smoothstep(1 - fieldRadius, 0, 0.26);
-    const x = Math.cos(fieldAngle) * fieldRadius * 1.18 + (random() - 0.5) * 0.08;
-    const z = Math.sin(fieldAngle) * fieldRadius * 0.74 + (random() - 0.5) * 0.05;
+    // Blades root up to 0.12 from their tuft's center. Leave a little more
+    // than that so none of them stands past the edge of the soil.
+    const spot = plantingSpot(fieldAngle, fieldRadius, 0.15);
+    const x = spot.x + (random() - 0.5) * 0.05;
+    const z = spot.z + (random() - 0.5) * 0.04;
     const height = (0.39 + random() * 0.18) * THREE.MathUtils.lerp(0.48, 1, edgeTaper);
     const rotation = random() * Math.PI * 2;
-    root.set(x, groundY, z);
+    // Root each tuft just inside the heap, following its slope.
+    root.set(x, groundY + Math.min(0, heapHeight(x, z)) - 0.004, z);
     orientation.setFromAxisAngle(UP, rotation);
     scale.set(1, height, 1);
     matrix.compose(root, orientation, scale);
@@ -822,6 +896,8 @@ export function createGrassField(scene, collider, groundY, distanceField) {
     currentColliderPosition,
   ) {
     timeUniform.value = time;
+    axisVector.set(1, 0, 0).applyQuaternion(currentColliderOrientation);
+    emblemAxis.value.set(axisVector.x, axisVector.z);
     maximumPenetration = 0;
     const timeSubsteps = Math.ceil(frameDelta / MAX_TIME_PER_SUBSTEP);
     const rotationSubsteps = Math.ceil(
@@ -863,6 +939,7 @@ export function createGrassField(scene, collider, groundY, distanceField) {
   }
 
   function setTheme(theme) {
+    mound.setTheme(theme);
     colorUniforms.base.value.setHex(theme === "dark" ? 0x5e6e34 : 0x52662e);
     colorUniforms.tip.value.setHex(theme === "dark" ? 0xc8b05d : 0xc0a957);
   }
@@ -886,6 +963,7 @@ export function createGrassField(scene, collider, groundY, distanceField) {
     },
     dispose() {
       scene.remove(mesh);
+      mound.dispose();
       geometry.dispose();
       material.dispose();
     },

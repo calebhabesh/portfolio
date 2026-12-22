@@ -1,5 +1,8 @@
 // Fit a whole, even number of cells across the viewport. Centering a shell
 // with an even cell count then puts both edges on the zero-origin lattice.
+// The soil hangs below the stage. Keep it, and a clear gap, above the logos.
+const MODEL_OVERHANG = { desktop: 30, mobile: 16 };
+
 export function initBlueprintGrid() {
   const root = document.documentElement;
   const shell = document.querySelector(".page-shell");
@@ -102,10 +105,12 @@ export function initBlueprintGrid() {
           const naturalStageTop = emblemStage.parentElement.getBoundingClientRect().top + window.scrollY;
           // Move only the model: the logo loop keeps its snapped row. On desktop
           // the group is centered against the copy with a small upward model
-          // nudge; mobile has equal space above and below the model canvas.
+          // nudge, or higher when the soil needs the room; mobile has equal
+          // space above and below the model.
           const stageTop = mobile
-            ? (copyBottom + loopTop - stageHeight) / 2
-            : copyTop + copyBottom - (loopTop + unit) - 8;
+            ? (copyBottom + loopTop - stageHeight - MODEL_OVERHANG.mobile) / 2
+            : Math.min(copyTop + copyBottom - (loopTop + unit) - 8,
+              loopTop - stageHeight - MODEL_OVERHANG.desktop);
           const stageOffset = stageTop - naturalStageTop;
           if (Number.isFinite(stageOffset)) {
             emblemStage.style.transform = `translateY(${stageOffset}px)`;

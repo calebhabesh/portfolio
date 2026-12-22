@@ -123,6 +123,7 @@ To regenerate individual assets:
 - `npm run generate:collision`: rebuild the collision field from the optimized model.
 - `npm run pack:emblem`: gzip the optimized model and collision field into `src/assets/`.
 - `npm run generate:textures`: bake the procedural surface maps into WebP textures.
+- `npm run generate:relief`: bake a soft dome for each flat segment of the optimized model, so light rolls over it.
 
 Production builds run collision generation, packing, texture generation, and
 paper baking when their inputs or generated outputs change. The cache hashes

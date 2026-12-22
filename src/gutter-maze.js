@@ -14,6 +14,22 @@ const ENTRY_MS = 800;
 const EXIT_MS = 700;
 const PULSE_MS = 3600;
 const FRAME_MS = 1000 / 60;
+const RUNNER_DELAY_MS = 260;
+const RUNNER_MS = 2600;
+const RUNNER_CELLS = 12;
+const EXPLORED_TINTS = 24;
+
+// Explored cells shift from green through gold to red as the maze descends.
+// Return exact hex values so equal rows always share one canvas color.
+export function exploredTints(stops, count = EXPLORED_TINTS) {
+  const channels = stops.map(stop => [1, 3, 5].map(index => parseInt(stop.slice(index, index + 2), 16)));
+  return Array.from({ length: count }, (_, index) => {
+    const position = index / (count - 1) * (stops.length - 1);
+    const from = Math.min(stops.length - 2, Math.floor(position));
+    return `#${channels[from].map((value, channel) => Math.round(value
+      + (channels[from + 1][channel] - value) * (position - from)).toString(16).padStart(2, "0")).join("")}`;
+  });
+}
 const ease = value => {
   const t = Math.max(0, Math.min(1, value));
   return t * t * (3 - 2 * t);
@@ -96,7 +112,7 @@ function sizeCourse(course, left, geometry) {
   svg.setAttribute("viewBox", `0 0 ${width} ${drawingHeight}`);
   svg.style.height = `${drawingHeight}px`;
   const sketch = sketchWalls(maze, unit, element.dataset.side);
-  sketch.walls.forEach((stroke, index) => course.drawing.children[index].setAttribute("d", stroke));
+  sketch.walls.forEach((stroke, index) => course.strokes[index].setAttribute("d", stroke));
   sketch.boundaries.forEach((stroke, index) => course.boundaries.children[index].setAttribute("d", stroke));
   for (const target of svg.querySelectorAll("mask, mask rect")) {
     // Let the textured boundary straddle the grid line without clipping.
@@ -132,6 +148,13 @@ function createCourse(maze, side, left, geometry) {
   retrace.classList.add("gutter-maze-wall-retrace");
   retrace.setAttribute("mask", `url(#${grainId})`);
   drawing.append(retrace);
+  // Repeat the walls slightly lower to give them a cut side, as though
+  // the maze stands off the page. A <use> keeps one copy of the geometry.
+  wall.id = `${grainId}-wall`;
+  const relief = document.createElementNS(SVG_NS, "use");
+  relief.classList.add("gutter-maze-relief");
+  relief.setAttribute("href", `#${wall.id}`);
+  drawing.prepend(relief);
   const solution = document.createElementNS(SVG_NS, "path");
   solution.classList.add("gutter-maze-solution");
   drawing.append(solution);
@@ -175,8 +198,20 @@ function createCourse(maze, side, left, geometry) {
   const canvas = document.createElement("canvas");
   canvas.className = "gutter-maze-search";
   const context = canvas.getContext("2d");
-  element.append(svg, canvas);
-  const course = { element, maze, search: createMazeSearch(maze), context, solution, drawing, boundaries,
+  // Composited elements move cheaply over a page-tall maze: a pool of light
+  // for the navigating square, and a trail of cells for the winner's run.
+  const glow = document.createElement("div");
+  glow.className = "gutter-maze-glow";
+  const lantern = document.createElement("div");
+  lantern.className = "gutter-maze-lantern";
+  const runner = Array.from({ length: RUNNER_CELLS }, () => {
+    const cell = document.createElement("div");
+    cell.className = "gutter-maze-runner";
+    return cell;
+  });
+  glow.append(lantern, ...runner);
+  element.append(glow, svg, canvas);
+  const course = { element, maze, search: createMazeSearch(maze), context, solution, strokes: [wall, retrace], boundaries, lantern, runner,
     displayedStates: new Uint8Array(maze.walls.length), previousStates: new Uint8Array(maze.walls.length),
     activeCell: -1, previousActiveCell: -1 };
   sizeCourse(course, left, geometry);
@@ -208,8 +243,10 @@ export function initGutterMazes() {
   };
   const updateColors = () => {
     const style = getComputedStyle(root);
-    colors = Object.fromEntries(["maze-frontier", "maze-explored", "maze-path-fill"].map(name =>
+    colors = Object.fromEntries(["maze-frontier", "maze-path-fill"].map(name =>
       [name, style.getPropertyValue(`--${name}`).trim()]));
+    colors.explored = exploredTints(["start", "middle", "end"].map(name =>
+      style.getPropertyValue(`--maze-explored-${name}`).trim()));
     activeCellOpacity = parseFloat(style.getPropertyValue("--maze-active-cell-opacity"));
     frontierOpacity = parseFloat(style.getPropertyValue("--maze-frontier-opacity"));
     exploredOpacity = parseFloat(style.getPropertyValue("--maze-explored-opacity"));
@@ -286,6 +323,24 @@ export function initGutterMazes() {
       element.dataset.outcome = won ? "win" : "lose";
     }
   };
+  const placeCell = (element, cell, maze, opacity) => {
+    element.style.opacity = String(cell < 0 ? 0 : opacity);
+    if (cell < 0 || opacity <= 0) return;
+    const { unit } = geometry;
+    element.style.transform = `translate(${(cell % maze.columns) * unit}px, ${Math.floor(cell / maze.columns) * unit}px)`;
+  };
+  const paintRunners = () => {
+    // Light the optimal route cell by cell, from its start to its goal.
+    const progress = (elapsed - resolvedAt - RUNNER_DELAY_MS) / RUNNER_MS;
+    for (const { search, maze, runner } of courses) {
+      if (search.status !== "found") continue;
+      const head = Math.floor(progress * (search.path.length + RUNNER_CELLS));
+      runner.forEach((element, index) => {
+        const cell = search.path[head - index];
+        placeCell(element, progress < 0 || cell === undefined ? -1 : cell, maze, (1 - index / RUNNER_CELLS) ** 1.5);
+      });
+    }
+  };
   const paintSearches = () => {
     const age = elapsed - revealedAt;
     const blend = ease(age / REVEAL_FADE_MS);
@@ -307,7 +362,8 @@ export function initGutterMazes() {
       const dim = resolvedAt === undefined ? 1 : 1 - 0.55 * ease((elapsed - resolvedAt) / REVEAL_FADE_MS);
       const highlight = activeHighlight(course);
       const fillState = (cell, state, opacity) => {
-        if (state === CELL_STATE.explored) fill(cell, colors["maze-explored"], exploredOpacity * dim * opacity);
+        if (state === CELL_STATE.explored) fill(cell,
+          colors.explored[Math.floor(Math.floor(cell / maze.columns) / maze.rows * colors.explored.length)], exploredOpacity * dim * opacity);
         else if (state === CELL_STATE.frontier) fill(cell, colors["maze-frontier"], frontierOpacity * dim * opacity);
       };
       for (let cell = 0; cell < maze.walls.length; cell++) {
@@ -325,6 +381,7 @@ export function initGutterMazes() {
         }
       }
       fill(highlight.cell, colors["maze-path-fill"], activeCellOpacity * highlight.opacity);
+      placeCell(course.lantern, highlight.cell, maze, highlight.opacity);
       context.globalAlpha = 1;
     }
   };
@@ -354,6 +411,7 @@ export function initGutterMazes() {
       if (container.style.getPropertyValue("--maze-round-opacity") !== String(opacity)) {
         container.style.setProperty("--maze-round-opacity", String(opacity));
       }
+      if (resolvedAt !== undefined && elapsed < resolvedAt + PULSE_MS) paintRunners();
       if (searchPaintPending) {
         paintSearches();
         const fadingSearch = elapsed >= revealedAt && elapsed < revealedAt + REVEAL_FADE_MS;

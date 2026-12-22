@@ -55,14 +55,17 @@
   --maze-boundary: #6d28d9;
   --maze-boundary-width: calc(var(--maze-wall-width) + 0.6px);
   --maze-boundary-opacity: 0.5;
-  --maze-explored: #a45b3e;
-  --maze-explored-opacity: 0.08;
+  --maze-relief: rgba(35, 61, 58, 0.15);
+  --maze-explored-start: #2f8a57;
+  --maze-explored-middle: #c08a1c;
+  --maze-explored-end: #b8432f;
+  --maze-explored-opacity: 0.1;
   --maze-win-wall: rgba(29, 97, 65, 0.78);
   --maze-lose-wall: rgba(158, 68, 65, 0.74);
   --maze-frontier: #b58b00;
-  --maze-frontier-opacity: 0.1;
+  --maze-frontier-opacity: 0.16;
   --maze-path-fill: #238656;
-  --maze-active-cell-opacity: 0.14;
+  --maze-active-cell-opacity: 0.24;
   --maze-path-opacity: 0.38;
   --page-max-width: 940px;
   --page-gutter: 32px;
@@ -121,14 +124,17 @@
   --maze-boundary: #c8b05d;
   --maze-boundary-opacity: 0.5;
   --maze-spotlight: rgba(149, 195, 255, 0.17);
-  --maze-explored: #e8b089;
-  --maze-explored-opacity: 0.1;
+  --maze-relief: rgba(3, 9, 6, 0.62);
+  --maze-explored-start: #4fb87a;
+  --maze-explored-middle: #e6b845;
+  --maze-explored-end: #e0604a;
+  --maze-explored-opacity: 0.12;
   --maze-win-wall: rgba(168, 223, 183, 0.75);
   --maze-lose-wall: rgba(218, 138, 133, 0.72);
   --maze-frontier: #f5d34f;
-  --maze-frontier-opacity: 0.12;
+  --maze-frontier-opacity: 0.18;
   --maze-path-fill: #79dc99;
-  --maze-active-cell-opacity: 0.16;
+  --maze-active-cell-opacity: 0.28;
   --maze-path-opacity: 0.4;
   --vignette-edge: rgba(0, 0, 0, 0.48);
   --vignette-center: rgba(138, 180, 150, 0.1);
@@ -298,8 +304,47 @@ body::before {
 }
 
 .gutter-maze-drawing,
+.gutter-maze-glow,
 .gutter-maze-search {
   opacity: var(--maze-round-opacity, 1);
+}
+
+.gutter-maze-relief {
+  stroke: var(--maze-relief);
+  stroke-width: 4px;
+  transform: translate(3px, 5px);
+}
+
+.gutter-maze-glow {
+  position: absolute;
+  inset: 0;
+}
+
+.gutter-maze-lantern,
+.gutter-maze-runner {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: var(--grid-unit);
+  height: var(--grid-unit);
+  opacity: 0;
+}
+
+.gutter-maze-lantern::before {
+  content: "";
+  position: absolute;
+  inset: -200%;
+  background: radial-gradient(circle,
+    color-mix(in srgb, var(--maze-path-fill) 19%, transparent),
+    color-mix(in srgb, var(--maze-path-fill) 7%, transparent) 38%,
+    transparent 70%);
+}
+
+.gutter-maze-runner::before {
+  content: "";
+  position: absolute;
+  inset: 1px;
+  background: color-mix(in srgb, var(--maze-path-fill) 72%, transparent);
 }
 
 .gutter-maze-solution {
@@ -360,6 +405,7 @@ body::before {
 
 @media (prefers-reduced-motion: reduce) {
   #background-boxes-root { display: none; }
+  .gutter-maze-glow,
   .gutter-maze-search { visibility: hidden; }
 }
 
@@ -906,9 +952,12 @@ canvas:focus-visible {
 #emblem-canvas {
   position: absolute;
   z-index: 2;
-  inset: 0;
-  width: 100%;
-  height: 100%;
+  /* Overhang the stage to leave room for the earth under the grass. */
+  top: 0;
+  --earth-margin: min(40px, (100vw - 100%) / 2);
+  left: calc(-1 * var(--earth-margin));
+  width: calc(100% + 2 * var(--earth-margin));
+  height: calc(100% + 28px);
   cursor: grab;
   touch-action: none;
   opacity: 0;

@@ -513,6 +513,8 @@ export function applyTriplanarShader(material, textures, albedoTexture, scale = 
     shader.uniforms.uRelicNormal = { value: textures.relicNormal };
     shader.uniforms.uRelicRoughness = { value: textures.relicRoughness };
     shader.uniforms.uNormalStrength = { value: 0.65 };
+    shader.uniforms.uReliefFront = { value: textures.reliefFront };
+    shader.uniforms.uReliefBack = { value: textures.reliefBack };
 
     shader.vertexShader = shader.vertexShader.replace(
       "#include <common>",
@@ -541,6 +543,8 @@ export function applyTriplanarShader(material, textures, albedoTexture, scale = 
       uniform sampler2D uRelicNormal;
       uniform sampler2D uRelicRoughness;
       uniform float uNormalStrength;
+      uniform sampler2D uReliefFront;
+      uniform sampler2D uReliefBack;
 
       // 3D Oblique rotation & prime offset to completely eliminate mirror symmetry
       const mat3 cAsymRot = mat3(
@@ -549,6 +553,11 @@ export function applyTriplanarShader(material, textures, albedoTexture, scale = 
          0.4703, -0.0182,  0.8823
       );
       const vec3 cAsymOffset = vec3(4.193, 2.731, 5.847);
+      // The scene renders at 2x. Sample slightly softer to match, so pits finer
+      // than a display pixel do not turn to grain while the emblem spins.
+      const float cDetailBias = 0.5;
+      // How much of the baked dome in each segment catches the light.
+      const float cReliefStrength = 0.18;
 
       vec3 computeTriplanarBlend(vec3 norm) {
         vec3 blending = pow(abs(norm), vec3(4.0));
@@ -569,13 +578,13 @@ export function applyTriplanarShader(material, textures, albedoTexture, scale = 
       vec2 uvY = pAsym.xz * uTriScale;
       vec2 uvZ = pAsym.xy * uTriScale;
 
-      vec4 triColor = texture2D(uRelicAlbedo, uvX) * triBlend.x
-                    + texture2D(uRelicAlbedo, uvY) * triBlend.y
-                    + texture2D(uRelicAlbedo, uvZ) * triBlend.z;
+      vec4 triColor = texture2D(uRelicAlbedo, uvX, cDetailBias) * triBlend.x
+                    + texture2D(uRelicAlbedo, uvY, cDetailBias) * triBlend.y
+                    + texture2D(uRelicAlbedo, uvZ, cDetailBias) * triBlend.z;
 
-      vec4 triRoughness = texture2D(uRelicRoughness, uvX) * triBlend.x
-                        + texture2D(uRelicRoughness, uvY) * triBlend.y
-                        + texture2D(uRelicRoughness, uvZ) * triBlend.z;
+      vec4 triRoughness = texture2D(uRelicRoughness, uvX, cDetailBias) * triBlend.x
+                        + texture2D(uRelicRoughness, uvY, cDetailBias) * triBlend.y
+                        + texture2D(uRelicRoughness, uvZ, cDetailBias) * triBlend.z;
 
       // A translucent dust film and small raised grains cover every orientation.
       // Keep soil separate from the pit mask: dark recesses are not soil particles.
@@ -631,9 +640,9 @@ export function applyTriplanarShader(material, textures, albedoTexture, scale = 
     shader.fragmentShader = shader.fragmentShader.replace(
       "#include <normal_fragment_maps>",
       `#include <normal_fragment_maps>
-      vec3 tNormX = texture2D(uRelicNormal, uvX).xyz * 2.0 - 1.0;
-      vec3 tNormY = texture2D(uRelicNormal, uvY).xyz * 2.0 - 1.0;
-      vec3 tNormZ = texture2D(uRelicNormal, uvZ).xyz * 2.0 - 1.0;
+      vec3 tNormX = texture2D(uRelicNormal, uvX, cDetailBias).xyz * 2.0 - 1.0;
+      vec3 tNormY = texture2D(uRelicNormal, uvY, cDetailBias).xyz * 2.0 - 1.0;
+      vec3 tNormZ = texture2D(uRelicNormal, uvZ, cDetailBias).xyz * 2.0 - 1.0;
 
       // Blend height gradients in the same rotated frame as the texture coordinates.
       // A neutral map contributes zero, preserving bevels and back-facing normals.
@@ -646,7 +655,23 @@ export function applyTriplanarShader(material, textures, albedoTexture, scale = 
       gradient -= projectionNormal * dot(gradient, projectionNormal);
       vec3 objectGradient = transpose(cAsymRot) * gradient;
       vec3 viewGradient = vNormalMat * objectGradient;
-      normal = normalize(normal - viewGradient * uNormalStrength * faceDirection);`
+
+      // The segments are modeled flat. Baked slopes give each one a soft dome.
+      // Must match SLOPE_RANGE in scripts/generate-emblem-relief.mjs.
+      vec2 reliefUv = vTriPos.xy * 0.5 + 0.5;
+      vec2 reliefSlope = mix(texture2D(uReliefBack, reliefUv).rg, texture2D(uReliefFront, reliefUv).rg,
+        step(0.0, vTriNorm.z)) * 2.0 - 1.0;
+      reliefSlope *= 1.2 * cReliefStrength * smoothstep(0.86, 0.97, abs(vTriNorm.z));
+      normal = normalize(normal - (viewGradient * uNormalStrength
+        + vNormalMat * vec3(reliefSlope, 0.0)) * faceDirection);
+
+      // Widen highlights where the surface turns faster than the pixels can
+      // show, so bevels and pits glow softly instead of sparkling.
+      vec3 normalDx = dFdx(normal);
+      vec3 normalDy = dFdy(normal);
+      float normalVariance = 0.5 * (dot(normalDx, normalDx) + dot(normalDy, normalDy));
+      roughnessFactor = sqrt(sqrt(clamp(
+        pow(roughnessFactor, 4.0) + min(normalVariance, 0.32), 0.0, 1.0)));`
     );
   };
 }
