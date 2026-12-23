@@ -13,6 +13,7 @@ export function initGridPointerTrail(canvas) {
   const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
   const finePointer = matchMedia("(any-pointer: fine)");
   const cardFrames = [...document.querySelectorAll(".project-frame")];
+  const openControls = [...document.querySelectorAll(".project-search-field, .technology-loop, .header-grid-link, .theme-toggle")];
   const cells = new Map();
   let occupiedCells = [];
   let frame;
@@ -35,9 +36,12 @@ export function initGridPointerTrail(canvas) {
     // Reserve document cells hidden behind the solid cards and portrait. Account
     // for rounding at edges without reserving a spare row. The lion's area is
     // kept clear too, since its grass already moves with the cursor; cells lit
-    // on the way in fade out as usual. The trail shows everywhere else,
-    // including through the glass search bar and header.
-    occupiedCells = [...cardFrames, document.querySelector(".headshot-frame"), document.querySelector("#emblem-canvas")].filter(Boolean).map(element => {
+    // on the way in fade out as usual. The search bar, technology logos and
+    // header buttons are treated the same way, because color showing through
+    // them looks like a stray button state. Read this while painting: entrance
+    // animations move these elements without triggering any observer, and a
+    // position measured midway would block an extra row for good.
+    occupiedCells = [...cardFrames, ...openControls, document.querySelector(".headshot-frame"), document.querySelector("#emblem-canvas")].filter(Boolean).map(element => {
       const rect = element.getBoundingClientRect();
       return {
         firstColumn: Math.floor((rect.left - originX) / unit + 0.001),
@@ -65,7 +69,6 @@ export function initGridPointerTrail(canvas) {
     unit = parseFloat(root.style.getPropertyValue("--grid-unit"));
     originX = parseFloat(root.style.getPropertyValue("--grid-origin-x")) || 0;
     peakOpacity = parseFloat(getComputedStyle(canvas).getPropertyValue("--grid-trail-opacity"));
-    reserveContent();
   };
   const onScroll = () => { clear(); };
 
@@ -86,6 +89,7 @@ export function initGridPointerTrail(canvas) {
     if (pendingPoint) {
       const point = pendingPoint;
       pendingPoint = undefined;
+      reserveContent();
       // Bridge fast pointer moves so crossed cells do not leave holes.
       const from = previousPoint || point;
       const steps = Math.min(MAX_CELLS, Math.max(1, Math.ceil(Math.max(

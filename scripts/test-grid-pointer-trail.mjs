@@ -134,22 +134,57 @@ try {
     await page.waitForTimeout(750);
     assert.equal(await hasColor(page), false, "Cells lit on the way to the lion must fade out.");
 
-    // Solid content blocks the trail, but it shows through glass controls. It shows through glass controls.
-    for (const selector of ['.project-search-field', '.header-nav', '.technology-loop']) {
-      const bounds = await page.locator(selector).boundingBox();
-      const y = bounds.y + bounds.height / 2;
-      await page.mouse.move(bounds.x - sweepUnit * 1.5, y);
+    // Color must not show through the search bar, logos or header buttons, even
+    // on a fast sweep across them. Cells lit beside them fade out as usual.
+    for (const width of [1440, 390]) {
+      await page.setViewportSize({ width, height: 950 });
       await settle(page);
-      await page.evaluate(() => { window.trailPaints = []; });
-      await page.mouse.move(bounds.x + bounds.width / 2, y);
-      await settle(page);
-      assert.equal(await hasColor(page), true, `The trail must continue over ${selector}.`);
-      const fills = await page.evaluate(() => window.trailPaints);
-      assert.ok(fills.some(fill => fill.x > bounds.x && fill.x < bounds.x + bounds.width / 2
-        && fill.y < y && fill.y + fill.height > y), `The trail must paint the cells under ${selector}.`);
+      const unit = await page.evaluate(() => parseFloat(document.documentElement.style.getPropertyValue('--grid-unit')));
+      for (const selector of ['.project-search-field', '.technology-loop', '.header-nav']) {
+        await page.locator(selector).scrollIntoViewIfNeeded();
+        await settle(page);
+        const bounds = await page.locator(selector).boundingBox();
+        const y = bounds.y + bounds.height / 2;
+        await page.evaluate(() => { window.trailPaints = []; });
+        await page.mouse.move(Math.max(1, bounds.x - unit * 1.5), y);
+        await settle(page);
+        await page.mouse.move(bounds.x + 2, y);
+        await settle(page);
+        await page.mouse.move(bounds.x + bounds.width - 2, y);
+        await settle(page);
+        const fills = await page.evaluate(() => window.trailPaints);
+        // Narrow screens leave no open cell beside the search bar.
+        if (width === 1440) assert.ok(fills.length > 0, `Cells beside ${selector} must still light up.`);
+        assert.ok(fills.every(fill => fill.x + fill.width <= bounds.x + 0.75 || fill.x >= bounds.x + bounds.width - 0.75
+          || fill.y + fill.height <= bounds.y + 0.75 || fill.y >= bounds.y + bounds.height - 0.75),
+          `The trail must stay out from under ${selector} at ${width}px.`);
+        await page.waitForTimeout(750);
+        assert.equal(await hasColor(page), false, `Cells lit on the way to ${selector} must fade out.`);
+      }
     }
     await page.setViewportSize({ width: 1440, height: 950 });
+    await page.evaluate(() => window.scrollTo({ top: 0, behavior: "instant" }));
     await settle(page);
+
+    // Positions read during an entrance animation must not stick: the open row
+    // between the search bar and first card lights up once they have settled.
+    await page.evaluate(async () => {
+      const moved = [document.querySelector('.project-search-field'), document.querySelector('.project-frame')];
+      moved.forEach(element => { element.style.translate = '0 18px'; });
+      window.dispatchEvent(new Event('resize'));
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      moved.forEach(element => { element.style.translate = ''; });
+    });
+    const search = await page.locator('.project-search-field').boundingBox();
+    const openY = search.y + search.height + sweepUnit / 2;
+    await page.evaluate(() => { window.trailPaints = []; });
+    await page.mouse.move(search.x + 4, openY);
+    await settle(page);
+    await page.mouse.move(search.x + search.width - 4, openY);
+    await settle(page);
+    const openColumns = await page.evaluate(y => new Set(window.trailPaints
+      .filter(fill => fill.y < y && fill.y + fill.height > y).map(fill => fill.x)).size, openY);
+    assert.equal(openColumns, Math.round(search.width / sweepUnit), "The whole row under the search bar must light up.");
 
     await page.mouse.move(5, 20);
     await settle(page);
