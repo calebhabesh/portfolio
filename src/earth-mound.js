@@ -15,8 +15,9 @@ const STONE_COUNT = 16;
 // The grass and soil share it, so both darken together as the lion turns.
 export const EMBLEM_SHADOW_GLSL = `
   uniform vec2 uEmblemAxis;
+  uniform vec2 uShadowOffset;
   float emblemShadow(vec2 ground) {
-    vec2 offsetGround = ground - vec2(0.05, -0.03);
+    vec2 offsetGround = ground - uShadowOffset;
     float axisLength = length(uEmblemAxis);
     vec2 axis = axisLength > 0.001 ? uEmblemAxis / axisLength : vec2(1.0, 0.0);
     float along = dot(offsetGround, axis) / mix(0.30, 0.66, axisLength);
@@ -183,6 +184,9 @@ function createSoilMaterial(uniforms, kind) {
         varying vec3 vSoilNormal;
         varying float vSoilTone;
         uniform float uSoilLight;
+        uniform vec3 uSunDirection;
+        uniform vec3 uSunLight;
+        uniform vec3 uSkyLight;
         ${EMBLEM_SHADOW_GLSL}
         ${NOISE_GLSL}`)
       .replace("#include <color_fragment>", `#include <color_fragment>
@@ -198,7 +202,7 @@ function createSoilMaterial(uniforms, kind) {
           soilNoise(vSoilPosition * 43.0 + vec3(7.0, 7.0, 7.5)) - crumbs
         );
         soilNormal = normalize(soilNormal - slope * 2.1);
-        float sun = max(0.0, dot(soilNormal, normalize(vec3(-0.55, 0.72, 0.62))));
+        float sun = max(0.0, dot(soilNormal, uSunDirection));
         ${{
     stone: `
         vec3 soil = mix(vec3(0.17, 0.12, 0.085), vec3(0.46, 0.36, 0.26), relief);
@@ -220,14 +224,14 @@ function createSoilMaterial(uniforms, kind) {
         float underside = mix(0.62, 1.0, smoothstep(-0.13, -0.02, vSoilPosition.y))
           * mix(0.62, 1.0, smoothstep(-0.7, 0.5, soilNormal.y));
         float contact = 1.0 - 0.68 * emblemShadow(vSoilPosition.xz);
-        diffuseColor.rgb = soil * (0.34 + sun * 0.92) * underside * contact * uSoilLight;`);
+        diffuseColor.rgb = soil * (uSkyLight * 0.34 + uSunLight * sun * 0.92) * underside * contact * uSoilLight;`);
   };
-  material.customProgramCacheKey = () => `portfolio-soil-v2-${kind}`;
+  material.customProgramCacheKey = () => `portfolio-soil-v3-${kind}`;
   return material;
 }
 
-export function createEarthMound(scene, groundY, emblemAxis, random) {
-  const uniforms = { uEmblemAxis: emblemAxis, uSoilLight: { value: 1 } };
+export function createEarthMound(scene, groundY, emblemAxis, random, daylight) {
+  const uniforms = { ...daylight, uEmblemAxis: emblemAxis, uSoilLight: { value: 1 } };
   const group = new THREE.Group();
   group.position.y = groundY;
   const soilMaterial = createSoilMaterial(uniforms, "earth");

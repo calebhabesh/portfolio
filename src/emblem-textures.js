@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { ENGRAVING } from "./emblem-engraving.js";
 
 // Deterministic Permutation Table for 2D Perlin Noise
 const PERMUTATION = [
@@ -515,6 +516,7 @@ export function applyTriplanarShader(material, textures, albedoTexture, scale = 
     shader.uniforms.uNormalStrength = { value: 0.65 };
     shader.uniforms.uReliefFront = { value: textures.reliefFront };
     shader.uniforms.uReliefBack = { value: textures.reliefBack };
+    shader.uniforms.uEngraving = { value: textures.engraving };
 
     shader.vertexShader = shader.vertexShader.replace(
       "#include <common>",
@@ -545,6 +547,8 @@ export function applyTriplanarShader(material, textures, albedoTexture, scale = 
       uniform float uNormalStrength;
       uniform sampler2D uReliefFront;
       uniform sampler2D uReliefBack;
+      uniform sampler2D uEngraving;
+      const vec4 cEngravingArea = vec4(${[ENGRAVING.x, ENGRAVING.y, ENGRAVING.width, ENGRAVING.height].map((value) => value.toFixed(4)).join(", ")});
 
       // 3D Oblique rotation & prime offset to completely eliminate mirror symmetry
       const mat3 cAsymRot = mat3(
@@ -605,7 +609,18 @@ export function applyTriplanarShader(material, textures, albedoTexture, scale = 
       vec3 tonedBase = mix(triColor.rgb, burnishedColor, highReliefBurnish * 0.35);
       diffuseColor.rgb = mix(tonedBase, darkCabinetBlack, creviceDirt * 0.58);
       // Slightly deepen the existing soil tint without changing grain placement or relief.
-      diffuseColor.rgb = mix(diffuseColor.rgb, soilColor, min(soilCoverage * 1.10, 0.95));`
+      diffuseColor.rgb = mix(diffuseColor.rgb, soilColor, min(soilCoverage * 1.10, 0.95));
+
+      // A name cut into the flat back. Seen from behind, x runs right to left.
+      vec2 engravingUv = vec2(cEngravingArea.x - vTriPos.x, vTriPos.y - cEngravingArea.y) / cEngravingArea.zw + 0.5;
+      vec3 engraving = texture2D(uEngraving, engravingUv).rgb;
+      vec2 engravingInside = step(vec2(0.0), engravingUv) * step(engravingUv, vec2(1.0));
+      float engravingMask = engravingInside.x * engravingInside.y * smoothstep(0.86, 0.97, -vTriNorm.z);
+      float engravingDepth = engraving.b * engravingMask;
+      // A hand-scratched etching: bare, polished metal, only a shade deeper
+      // than the gold around it, so it shows mostly by catching the light.
+      float etched = smoothstep(0.05, 0.6, engravingDepth);
+      diffuseColor.rgb = mix(diffuseColor.rgb, triColor.rgb * vec3(0.80, 0.74, 0.62), etched * 0.8);`
     );
 
     // Roughness: Smooth satin high points vs soft crevice shading
@@ -619,7 +634,8 @@ export function applyTriplanarShader(material, textures, albedoTexture, scale = 
 
       float satinRoughness = mix(triRoughness.g, 0.34, highReliefR * 0.35);
       roughnessFactor = mix(satinRoughness, 0.65, creviceDirtR * 0.55);
-      roughnessFactor = mix(roughnessFactor, 0.86, soilCoverage);`
+      roughnessFactor = mix(roughnessFactor, 0.86, soilCoverage);
+      roughnessFactor = mix(roughnessFactor, 0.26, etched * 0.8);`
     );
 
     // Metalness: Conductive antique metal on crests, gentle decrease in crevices
@@ -662,7 +678,12 @@ export function applyTriplanarShader(material, textures, albedoTexture, scale = 
       vec2 reliefSlope = mix(texture2D(uReliefBack, reliefUv).rg, texture2D(uReliefFront, reliefUv).rg,
         step(0.0, vTriNorm.z)) * 2.0 - 1.0;
       reliefSlope *= 1.2 * cReliefStrength * smoothstep(0.86, 0.97, abs(vTriNorm.z));
-      normal = normalize(normal - (viewGradient * uNormalStrength
+      // The texture holds depth slopes with y pointing down. Turn them into
+      // height slopes on the model: x flips twice, from the mirrored view and
+      // from depth to height.
+      vec2 engravingSlope = (engraving.rg * 2.0 - 1.0) * engravingMask * 0.8;
+      reliefSlope += engravingSlope;
+      normal = normalize(normal - (viewGradient * uNormalStrength * (1.0 - engravingDepth * 0.6)
         + vNormalMat * vec3(reliefSlope, 0.0)) * faceDirection);
 
       // Widen highlights where the surface turns faster than the pixels can

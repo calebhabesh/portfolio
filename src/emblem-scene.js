@@ -4,6 +4,9 @@ import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { MeshoptDecoder } from "three/addons/libs/meshopt_decoder.module.js";
 import { createGrassField } from "./grass-field.js";
 import { parseCollisionField } from "./collision-field.js";
+import { createGrassBrush } from "./grass-brush.js";
+import { atTorontoHour } from "./daylight.js";
+import { createEmblemLighting } from "./emblem-lighting.js";
 import {
   createStudioEnvironment,
   upgradeToPhysicalMaterial,
@@ -16,6 +19,7 @@ const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
 const RENDER_PIXEL_RATIO = 2;
 const SLOW_FRAME_SECONDS = 1 / 40;
 const SLOW_FRAME_LIMIT = 30;
+const LIGHTING_INTERVAL_MS = 30_000;
 const MODEL_HEIGHT = 1.94;
 const MODEL_CENTER_Y = 0;
 const GROUND_Y = -0.89;
@@ -95,7 +99,6 @@ export async function initEmblemScene(stage, assets) {
 
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
-  renderer.toneMappingExposure = document.documentElement.dataset.theme === "dark" ? 1.18 : 1.08;
   renderer.setClearColor(0x000000, 0);
   let pixelRatio = RENDER_PIXEL_RATIO;
   let slowFrames = 0;
@@ -106,22 +109,32 @@ export async function initEmblemScene(stage, assets) {
   camera.position.set(0, 0.16, 4.5);
   camera.lookAt(0, 0.02, 0);
 
-  const initialTheme = document.documentElement.dataset.theme || "light";
-  const ambient = new THREE.HemisphereLight(
-    0xfff8e8,
-    0x315e45,
-    initialTheme === "dark" ? 1.4 : 1.6,
-  );
-  const keyLeft = new THREE.DirectionalLight(0xfff1d6, 2.1);
-  keyLeft.position.set(-3.2, 3.5, 4.0);
-  const keyRight = new THREE.DirectionalLight(0xfff1d6, 2.1);
-  keyRight.position.set(3.2, 3.5, 4.0);
-  const rim = new THREE.DirectionalLight(
-    0xa8c8ff,
-    initialTheme === "dark" ? 1.3 : 1.15,
-  );
-  rim.position.set(0.0, 3.0, -3.5);
-  scene.add(ambient, keyLeft, keyRight, rim);
+  const lighting = createEmblemLighting(scene, renderer);
+  const grassBrush = createGrassBrush();
+  const brushRay = new THREE.Vector3();
+  let brushPointer = null;
+  // A preview holds one Toronto hour; otherwise the light follows the clock.
+  let previewHour = null;
+  let lightingTime = 0;
+
+  function updateLighting(now) {
+    lightingTime = now;
+    lighting.setDate(previewHour === null ? new Date() : atTorontoHour(previewHour));
+    stage.dataset.daylight = ["day", "golden", "night"]
+      .map((name) => `${name}:${lighting.phase[name].toFixed(2)}`).join(" ");
+  }
+  function setPreviewHour(hour) {
+    previewHour = Number.isFinite(hour) ? hour : null;
+    updateLighting(performance.now());
+    return lighting.phase;
+  }
+  function applySceneTheme(theme) {
+    lighting.setTheme(theme);
+    grass?.setTheme(theme);
+  }
+  let grass = null;
+  applySceneTheme(document.documentElement.dataset.theme);
+  updateLighting(performance.now());
 
   const textures = {
     relicNormal: null,
@@ -154,6 +167,10 @@ export async function initEmblemScene(stage, assets) {
       texture.wrapS = texture.wrapT = THREE.ClampToEdgeWrapping;
       texture.anisotropy = 4;
       textures[name === "relief-front" ? "reliefFront" : "reliefBack"] = texture;
+    } else if (name === "engraving") {
+      texture.wrapS = texture.wrapT = THREE.ClampToEdgeWrapping;
+      texture.anisotropy = 8;
+      textures.engraving = texture;
     } else if (name === "normal") textures.relicNormal = texture;
     else if (name === "roughness") textures.relicRoughness = texture;
     else {
@@ -192,7 +209,6 @@ export async function initEmblemScene(stage, assets) {
     GROUND_Y + FLOOR_CLEARANCE + floorSafetyRadius,
   );
   emblem.position.y = fixedPivotY;
-  let grass = null;
   stage.dataset.collisionBuildMs = "0.0";
   stage.dataset.collisionEvents = "0";
   stage.dataset.grassBend = "0.00000";
@@ -230,6 +246,7 @@ export async function initEmblemScene(stage, assets) {
         { radius: distanceField.colliderRadius },
         GROUND_Y,
         distanceField,
+        lighting.uniforms,
       );
       grass.setTheme(document.documentElement.dataset.theme || "light");
       stage.dataset.physicsState = "ready";
@@ -318,6 +335,24 @@ export async function initEmblemScene(stage, assets) {
     }
     motion.lastPointer.set(event.clientX, event.clientY);
     motion.lastPointerTime = event.timeStamp;
+  }
+
+  // The cursor's ray as sideways and upward slopes, for parting the grass.
+  function brushTarget() {
+    if (!brushPointer || reducedMotion.matches) return null;
+    const bounds = canvas.getBoundingClientRect();
+    brushRay.set(
+      ((brushPointer.x - bounds.left) / bounds.width) * 2 - 1,
+      1 - ((brushPointer.y - bounds.top) / bounds.height) * 2,
+      0.5,
+    ).unproject(camera).sub(camera.position);
+    return { x: brushRay.x / -brushRay.z, y: brushRay.y / -brushRay.z };
+  }
+  canvas.addEventListener("pointermove", (event) => {
+    brushPointer = { x: event.clientX, y: event.clientY };
+  });
+  for (const type of ["pointerleave", "pointercancel"]) {
+    canvas.addEventListener(type, () => { brushPointer = null; });
   }
 
   function endPointer(event) {
@@ -556,7 +591,9 @@ export async function initEmblemScene(stage, assets) {
     stage.dataset.angularSpeed = motion.angularVelocity.length().toFixed(5);
     stage.dataset.dragAngularSpeed = motion.dragAngularSpeed.toFixed(5);
 
+    grass?.applyBrush(grassBrush.update(delta, brushTarget()), camera.position);
     updateGrass(now, delta);
+    if (now - lightingTime > LIGHTING_INTERVAL_MS) updateLighting(now);
     renderer.render(scene, camera);
     if (!stage.dataset.motionPrimed) stage.dataset.motionPrimed = "true";
     previousOrientation.copy(motion.current);
@@ -609,13 +646,18 @@ export async function initEmblemScene(stage, assets) {
   syncAnimation();
 
   function updateTheme(event) {
-    const theme = event.detail?.theme || document.documentElement.dataset.theme;
-    grass?.setTheme(theme);
-    renderer.toneMappingExposure = theme === "dark" ? 1.18 : 1.08;
-    ambient.intensity = theme === "dark" ? 1.2 : 1.35;
-    rim.intensity = theme === "dark" ? 1.4 : 1.2;
+    applySceneTheme(event.detail?.theme || document.documentElement.dataset.theme);
   }
   window.addEventListener("portfolio:theme", updateTheme);
+
+  // Tests and screenshots can pin an hour, such as __setEmblemHour(21).
+  window.__setEmblemHour = setPreviewHour;
+  let disposePreview;
+  if (import.meta.env.DEV) {
+    import("./daylight-preview.js").then(({ initDaylightPreview }) => {
+      if (!disposed) disposePreview = initDaylightPreview(setPreviewHour);
+    });
+  }
 
   function dispose() {
     disposed = true;
@@ -624,12 +666,14 @@ export async function initEmblemScene(stage, assets) {
     visibilityObserver?.disconnect();
     document.removeEventListener("visibilitychange", syncAnimation);
     window.removeEventListener("portfolio:theme", updateTheme);
+    disposePreview?.();
     grass?.dispose();
     studioEnv?.dispose();
     textures?.relicNormal?.dispose();
     textures?.relicRoughness?.dispose();
     textures?.reliefFront?.dispose();
     textures?.reliefBack?.dispose();
+    textures?.engraving?.dispose();
     if (textures?.albedoCache) {
       Object.values(textures.albedoCache).forEach((tex) => tex?.dispose());
     }
@@ -642,6 +686,7 @@ export async function initEmblemScene(stage, assets) {
     renderer?.dispose();
     renderer?.forceContextLoss?.();
     delete window.__setEmblemStyle;
+    delete window.__setEmblemHour;
   }
 
   window.__setEmblemStyle = (styleName) => {

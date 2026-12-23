@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { brushHeight, limitStroke, partingPush, strokeContact } from "./grass-brush.js";
 import { createEarthMound, EMBLEM_SHADOW_GLSL, heapHeight, plantingSpot } from "./earth-mound.js";
 
 const UP = new THREE.Vector3(0, 1, 0);
@@ -16,6 +17,10 @@ const MAX_TIME_PER_SUBSTEP = 0.02;
 const DISTANCE_FIELD_CELL_SIZE = 0.035;
 const BEND_EXPONENT = 1;
 const MAX_NORMALIZED_BEND = 1;
+// How far the cursor parts a blade, as a share of its height, and how much of
+// its own movement it passes on.
+const BRUSH_LEAN = 0.95;
+const BRUSH_DRAG = 8;
 
 function seededRandom(seed = 41729) {
   let state = seed >>> 0;
@@ -407,7 +412,7 @@ function createTuftGeometry() {
   return { geometry, bladeTemplates };
 }
 
-function createGrassMaterial(timeUniform, colorUniforms, emblemAxis) {
+function createGrassMaterial(timeUniform, colorUniforms, emblemAxis, daylight) {
   const material = new THREE.MeshBasicMaterial({
     color: 0xffffff,
     side: THREE.DoubleSide,
@@ -415,6 +420,7 @@ function createGrassMaterial(timeUniform, colorUniforms, emblemAxis) {
   });
 
   material.onBeforeCompile = (shader) => {
+    Object.assign(shader.uniforms, daylight);
     shader.uniforms.uGrassTime = timeUniform;
     shader.uniforms.uEmblemAxis = emblemAxis;
     shader.uniforms.uGrassBaseColor = colorUniforms.base;
@@ -485,6 +491,9 @@ function createGrassMaterial(timeUniform, colorUniforms, emblemAxis) {
         `#include <common>
         uniform vec3 uGrassBaseColor;
         uniform vec3 uGrassTipColor;
+        uniform vec3 uSunDirection;
+        uniform vec3 uSunLight;
+        uniform vec3 uSkyLight;
         varying float vGrassHeight;
         varying vec2 vGrassUv;
         varying vec2 vGrassGround;
@@ -546,21 +555,21 @@ function createGrassMaterial(timeUniform, colorUniforms, emblemAxis) {
 
         // Thin blades glow with light from either side; a folded cross-section
         // keeps one half brighter, giving each blade some body.
-        vec2 sunDirection = normalize(vec2(-0.55, 0.62));
+        vec2 sunDirection = normalize(uSunDirection.xz);
         vec2 bladeNormal = normalize(vGrassNormal);
         float facing = abs(dot(bladeNormal, sunDirection));
         float fold = across * dot(vec2(bladeNormal.y, -bladeNormal.x), sunDirection);
-        float bladeLight = 0.72 + facing * 0.34 + fold * 0.20;
+        vec3 bladeLight = uSkyLight * 0.72 + uSunLight * (facing * 0.34 + fold * 0.20);
         float rootShade = mix(0.30, 1.12, smoothstep(0.0, 0.62, vGrassHeight));
         float contact = 1.0 - 0.55 * emblemShadow(vGrassGround) * (1.0 - vGrassHeight * 0.65);
         diffuseColor.rgb = bladeColor * bladeLight * rootShade * contact;`,
       );
   };
-  material.customProgramCacheKey = () => "portfolio-savanna-grass-v5";
+  material.customProgramCacheKey = () => "portfolio-savanna-grass-v6";
   return material;
 }
 
-export function createGrassField(scene, collider, groundY, distanceField) {
+export function createGrassField(scene, collider, groundY, distanceField, daylight) {
   const isCompact = window.innerWidth < 680;
   const tuftCount = isCompact ? 72 : 110;
   const { geometry, bladeTemplates } = createTuftGeometry();
@@ -582,12 +591,12 @@ export function createGrassField(scene, collider, groundY, distanceField) {
   const timeUniform = { value: 0 };
   const emblemAxis = { value: new THREE.Vector2(1, 0) };
   const axisVector = new THREE.Vector3();
-  const mound = createEarthMound(scene, groundY, emblemAxis, seededRandom(90217));
+  const mound = createEarthMound(scene, groundY, emblemAxis, seededRandom(90217), daylight);
   const colorUniforms = {
     base: { value: new THREE.Color(0x52662e) },
     tip: { value: new THREE.Color(0xc0a957) },
   };
-  const material = createGrassMaterial(timeUniform, colorUniforms, emblemAxis);
+  const material = createGrassMaterial(timeUniform, colorUniforms, emblemAxis, daylight);
   const mesh = new THREE.InstancedMesh(geometry, material, tuftCount);
   mesh.instanceMatrix.setUsage(THREE.StaticDrawUsage);
   mesh.frustumCulled = false;
@@ -629,6 +638,9 @@ export function createGrassField(scene, collider, groundY, distanceField) {
       blades: bladeTemplates.map(() => ({
         bend: new THREE.Vector2(),
         velocity: new THREE.Vector2(),
+        // Where the cursor is holding this blade.
+        leanX: 0,
+        leanZ: 0,
         frequency: 7 + random() * 1.8,
         dampingRatio: 0.98 + random() * 0.08,
       })),
@@ -664,8 +676,8 @@ export function createGrassField(scene, collider, groundY, distanceField) {
   function integrateBlade(blade, delta) {
     const stiffness = blade.frequency * blade.frequency;
     const damping = 2 * blade.dampingRatio * blade.frequency;
-    blade.velocity.x += (-stiffness * blade.bend.x - damping * blade.velocity.x) * delta;
-    blade.velocity.y += (-stiffness * blade.bend.y - damping * blade.velocity.y) * delta;
+    blade.velocity.x += (stiffness * (blade.leanX - blade.bend.x) - damping * blade.velocity.x) * delta;
+    blade.velocity.y += (stiffness * (blade.leanZ - blade.bend.y) - damping * blade.velocity.y) * delta;
     blade.bend.addScaledVector(blade.velocity, delta);
   }
 
@@ -869,6 +881,29 @@ export function createGrassField(scene, collider, groundY, distanceField) {
     });
   }
 
+  // Part the grass around the cursor. `brush` holds the slopes of its ray from
+  // `eye`, so rows at every depth open where the cursor appears on screen.
+  let brushed = false;
+  function applyBrush(brush, eye) {
+    if (brush.strength === 0 && !brushed) return;
+    brushed = brush.strength > 0;
+    for (const state of states) {
+      const depth = eye.z - state.root.z;
+      const x = eye.x + brush.x * depth, previousX = eye.x + brush.previousX * depth;
+      const reach = brush.strength * brushHeight(eye.y + brush.y * depth, state.root.y, state.height);
+      const stroke = limitStroke(x - previousX) * reach * BRUSH_DRAG;
+      state.blades.forEach((blade, index) => {
+        const { rootX, rootZ } = bladeTemplates[index];
+        const bladeX = state.root.x + state.rotationCos * rootX + state.rotationSin * rootZ;
+        const push = partingPush(bladeX - x) * reach;
+        blade.leanX = push * state.height * BRUSH_LEAN;
+        // Open slightly toward the front and back too, not only sideways.
+        blade.leanZ = Math.abs(push) * Math.sign(state.root.z || 1) * state.height * 0.16;
+        if (stroke !== 0) blade.velocity.x += stroke * strokeContact(bladeX, previousX, x);
+      });
+    }
+  }
+
   function updateBendAttributes() {
     maximumBend = 0;
     states.forEach((state, index) => {
@@ -949,6 +984,7 @@ export function createGrassField(scene, collider, groundY, distanceField) {
   return {
     update,
     setTheme,
+    applyBrush,
     get collisionEvents() {
       return collisionEvents;
     },

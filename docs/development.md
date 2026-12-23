@@ -33,6 +33,8 @@ For a feature change, add the relevant commands below after the quick check:
 | Maze generation or drawing | `npm run test:maze` |
 | Footer signature | `npm run test:footer-signature` |
 | Signature recorder (development tool) | `npm run test:signature` |
+| Time of day around the lion | `npm run test:daylight` |
+| Cursor in the grass | `npm run test:grass` |
 | 3D scene or startup scheduling | `npm run test:startup` and `npm run test:smoke` |
 
 Run `npm run check:full` for broad changes to shared styles, layout, rendering,
@@ -99,6 +101,26 @@ the shared walls and the round replays its decisions at the new size; zooming ba
 restores the original walls, and closed gutters hold the round. Set `MAZE_TEST_THEME=light` or `dark` to run
 `scripts/test-gutter-maze.mjs` for one theme.
 
+## Time of day
+
+The lion's light follows the real sun over Toronto, wherever the visitor is:
+daylight, a golden hour lit from the left after dawn and the right before dusk,
+then moonlight. `src/daylight.js` finds the sun's height and
+`src/emblem-lighting.js` holds the three looks and blends them. They change only
+the lights, soil, and grass, never the lion's materials. The theme toggle still
+sets the page theme, and each look has values for both.
+
+In development, open <http://localhost:5173/?hour=21> to hold a Toronto hour and
+show a slider for the rest of the day. In any build, `__setEmblemHour(21)` in
+the console does the same, and `__setEmblemHour(null)` returns to the clock.
+
+## Cursor in the grass
+
+The lion's grass parts around the cursor and springs back behind it.
+`src/grass-brush.js` follows the pointer, and `applyBrush` in
+`src/grass-field.js` pushes the existing blade springs, so parted grass still
+collides with the lion. Reduced motion turns it off.
+
 ## Resume
 
 The header's resume button opens `public/Caleb_Habesh_Resume.pdf`. Build that file
@@ -137,6 +159,7 @@ To regenerate individual assets:
 - `npm run pack:emblem`: gzip the optimized model and collision field into `src/assets/`.
 - `npm run generate:textures`: bake the procedural surface maps into WebP textures.
 - `npm run generate:branches`: bake the wooden limbs along the gutters' edges.
+- `npm run generate:engraving`: bake ካሌብ, scratched by hand into the back of the lion. It needs Noto Sans Ethiopic installed, so builds use the committed texture. `src/emblem-engraving.js` sets its place and size.
 - `npm run generate:relief`: bake a soft dome for each flat segment of the optimized model, so light rolls over it.
 
 Production builds run collision generation, packing, texture generation, and
