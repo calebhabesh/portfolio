@@ -72,6 +72,7 @@
   --grid-columns: 18;
   --grid-unit: calc(min(calc(100vw - 2 * var(--page-gutter)), var(--page-max-width)) / var(--grid-columns));
   --project-frame-inset: 6px;
+  --background-grain-opacity: 0.11;
   --vignette-edge: rgba(47, 62, 57, 0.13);
   --vignette-center: rgba(255, 255, 255, 0.34);
   --surface-top: #ffffff;
@@ -135,6 +136,7 @@
   --maze-path-opacity: 0.4;
   --maze-firefly: #fff3b0;
   --maze-firefly-glow: rgba(247, 214, 92, 0.68);
+  --background-grain-opacity: 0.17;
   --vignette-edge: rgba(0, 0, 0, 0.48);
   --vignette-center: rgba(138, 180, 150, 0.1);
   --surface-top: #293436;
@@ -200,6 +202,30 @@ body {
   transition: background-color 250ms ease, color 250ms ease;
 }
 
+/* Theme switches are the only view transitions; main.js starts them. */
+::view-transition {
+  /* Keep the page clickable while it fades. */
+  pointer-events: none;
+}
+
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation-duration: 450ms;
+  animation-timing-function: ease-in-out;
+}
+
+/* Leave the live lion out of the crossfade: a frozen copy fading over it would
+   look like a stutter. emblem-scene.js eases its lighting instead. */
+::view-transition-group(emblem),
+::view-transition-new(emblem) {
+  animation: none;
+  mix-blend-mode: normal;
+}
+
+::view-transition-old(emblem) {
+  display: none;
+}
+
 /* Keep the softly blurred blueprint behind the sharp content and guides.
    Document-sized rows preserve alignment while scrolling; the vignette
    remains viewport anchored. */
@@ -233,6 +259,23 @@ body::before {
   background-position: var(--blueprint-background-position);
   background-attachment: fixed, scroll, scroll, fixed;
   filter: blur(0.6px);
+}
+
+/* Fine speckle over the blurred blueprint, below the maze and pointer trail,
+   so the green keeps its color with a softer, handmade surface. */
+body::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -2;
+  pointer-events: none;
+  background: url("/src/assets/background-grain.webp");
+  opacity: var(--background-grain-opacity);
+}
+
+/* Keep each speck near one physical pixel on dense screens. */
+@media (min-resolution: 1.5dppx) {
+  body::after { background-size: 128px 128px; }
 }
 
 #background-boxes-root {
@@ -971,6 +1014,7 @@ canvas:focus-visible {
 }
 
 #emblem-canvas {
+  view-transition-name: emblem;
   position: absolute;
   z-index: 2;
   /* Overhang the stage to leave room for the earth under the grass. */

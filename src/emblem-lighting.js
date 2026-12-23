@@ -58,8 +58,11 @@ export function createEmblemLighting(scene, renderer) {
     uSkyLight: { value: new THREE.Color() },
     uShadowOffset: { value: new THREE.Vector2() },
   };
+  const skyTint = new THREE.Color();
   let date = new Date();
-  let theme = "light";
+  // 0 is the light theme and 1 the dark one; a switch eases between them.
+  let darkness = 0;
+  const themed = ({ light, dark }) => light + (dark - light) * darkness;
   let phase = daylightAt(date);
 
   function apply() {
@@ -75,15 +78,15 @@ export function createEmblemLighting(scene, renderer) {
         THREE.ColorManagement.workingColorSpace,
       );
     };
-    renderer.toneMappingExposure = number((look) => look.exposure[theme]);
+    renderer.toneMappingExposure = number((look) => themed(look.exposure));
     scene.environmentIntensity = number((look) => look.environment);
     tint(ambient.color, (look) => look.skyColor);
     tint(ambient.groundColor, (look) => look.groundColor);
-    ambient.intensity = number((look) => look.ambient[theme]);
+    ambient.intensity = number((look) => themed(look.ambient));
     tint(keyLeft.color, (look) => look.keyColor);
     keyRight.color.copy(keyLeft.color);
     tint(rim.color, (look) => look.rimColor);
-    rim.intensity = number((look) => look.rim[theme]);
+    rim.intensity = number((look) => themed(look.rim));
 
     // The low sun lights the left side after dawn and the right before dusk.
     // The moon stays on the left. Sides trade only while neither key leads.
@@ -100,7 +103,7 @@ export function createEmblemLighting(scene, renderer) {
     uniforms.uSunDirection.value.x -= 2 * sunset * LOOKS.golden.sunDirection.x;
     uniforms.uSunDirection.value.normalize();
     tint(uniforms.uSunLight.value, (look) => look.sun);
-    tint(uniforms.uSkyLight.value, (look) => look.sky[theme]);
+    tint(uniforms.uSkyLight.value, (look) => skyTint.lerpColors(look.sky.light, look.sky.dark, darkness));
     blend(uniforms.uShadowOffset.value, (look) => look.shadow);
     uniforms.uShadowOffset.value.x -= 2 * sunset * LOOKS.golden.shadow.x;
   }
@@ -109,6 +112,6 @@ export function createEmblemLighting(scene, renderer) {
     uniforms,
     get phase() { return phase; },
     setDate(next) { date = next; apply(); },
-    setTheme(next) { theme = next === "dark" ? "dark" : "light"; apply(); },
+    setDarkness(next) { darkness = next; apply(); },
   };
 }

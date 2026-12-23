@@ -29,6 +29,10 @@ for (const step of [
     inputs: ["src/assets/paper-grain.svg"], outputs: ["src/assets/paper-grain.webp"],
   },
   {
+    name: "background-grain", script: "scripts/generate-background-grain.mjs",
+    inputs: [], outputs: ["src/assets/background-grain.webp"],
+  },
+  {
     name: "crumple", script: "scripts/generate-paper-crumple.mjs",
     inputs: [], outputs: ["src/assets/paper-crumple"],
   },

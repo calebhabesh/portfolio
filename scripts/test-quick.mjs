@@ -130,9 +130,11 @@ try {
       const originalTheme = await page.locator("html").getAttribute("data-theme");
       assert.equal(originalTheme, scenario.colorScheme);
       await page.locator("[data-theme-toggle]").click();
-      assert.notEqual(await page.locator("html").getAttribute("data-theme"), originalTheme);
+      await page.waitForFunction(theme => document.documentElement.dataset.theme !== theme, originalTheme);
+      await page.waitForFunction(() => !document.getAnimations().some(animation => animation.effect?.pseudoElement?.startsWith("::view-transition")));
       await page.locator("[data-theme-toggle]").click();
-      assert.equal(await page.locator("html").getAttribute("data-theme"), originalTheme);
+      await page.waitForFunction(theme => document.documentElement.dataset.theme === theme, originalTheme);
+      await page.waitForFunction(() => !document.getAnimations().some(animation => animation.effect?.pseudoElement?.startsWith("::view-transition")));
       if (scenario.width === 1440) {
         const accessibility = await new AxeBuilder({ page }).analyze();
         assert.deepEqual(accessibility.violations.map(({ id, impact }) => ({ id, impact })), [], "Accessibility violations.");

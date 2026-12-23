@@ -471,7 +471,8 @@ async function checkPage(browser, viewport, screenshotName) {
 
   const originalTheme = await page.locator("html").getAttribute("data-theme");
   await page.locator("[data-theme-toggle]").click();
-  assert.notEqual(await page.locator("html").getAttribute("data-theme"), originalTheme);
+  await page.waitForFunction(theme => document.documentElement.dataset.theme !== theme, originalTheme);
+  await page.waitForFunction(() => !document.getAnimations().some(animation => animation.effect?.pseudoElement?.startsWith("::view-transition")));
   if (viewport.width >= 1000) {
     await page.screenshot({
       path: new URL("portfolio-dark.png", artifactDirectory).pathname,
@@ -479,7 +480,8 @@ async function checkPage(browser, viewport, screenshotName) {
     });
   }
   await page.locator("[data-theme-toggle]").click();
-  assert.equal(await page.locator("html").getAttribute("data-theme"), originalTheme);
+  await page.waitForFunction(theme => document.documentElement.dataset.theme === theme, originalTheme);
+  await page.waitForFunction(() => !document.getAnimations().some(animation => animation.effect?.pseudoElement?.startsWith("::view-transition")));
 
   await page.evaluate(async () => {
     for (let top = 0; top < document.documentElement.scrollHeight; top += Math.max(320, window.innerHeight * 0.7)) {

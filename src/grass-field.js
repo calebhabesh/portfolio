@@ -412,6 +412,9 @@ function createTuftGeometry() {
   return { geometry, bladeTemplates };
 }
 
+const GRASS_BASE = { light: new THREE.Color(0x52662e), dark: new THREE.Color(0x5e6e34) };
+const GRASS_TIP = { light: new THREE.Color(0xc0a957), dark: new THREE.Color(0xc8b05d) };
+
 function createGrassMaterial(timeUniform, colorUniforms, emblemAxis, daylight) {
   const material = new THREE.MeshBasicMaterial({
     color: 0xffffff,
@@ -973,17 +976,17 @@ export function createGrassField(scene, collider, groundY, distanceField, daylig
     updateBendAttributes();
   }
 
-  function setTheme(theme) {
-    mound.setTheme(theme);
-    colorUniforms.base.value.setHex(theme === "dark" ? 0x5e6e34 : 0x52662e);
-    colorUniforms.tip.value.setHex(theme === "dark" ? 0xc8b05d : 0xc0a957);
+  function setDarkness(darkness) {
+    mound.setDarkness(darkness);
+    colorUniforms.base.value.lerpColors(GRASS_BASE.light, GRASS_BASE.dark, darkness);
+    colorUniforms.tip.value.lerpColors(GRASS_TIP.light, GRASS_TIP.dark, darkness);
   }
 
   updateBendAttributes();
 
   return {
     update,
-    setTheme,
+    setDarkness,
     applyBrush,
     get collisionEvents() {
       return collisionEvents;

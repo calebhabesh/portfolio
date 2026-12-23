@@ -12,6 +12,8 @@ import {
   upgradeToPhysicalMaterial,
 } from "./emblem-textures.js";
 
+// Matches the ::view-transition duration in styles.css.
+const THEME_FADE_SECONDS = 0.45;
 const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
 // Render at 2x. Standard displays scale it down, which smooths the bevels and
 // grass while they move; high-density displays already need it. A device that
@@ -128,12 +130,24 @@ export async function initEmblemScene(stage, assets) {
     updateLighting(performance.now());
     return lighting.phase;
   }
-  function applySceneTheme(theme) {
-    lighting.setTheme(theme);
-    grass?.setTheme(theme);
+  // The canvas sits out the page's theme crossfade so the lion never freezes;
+  // its light eases across over the same time instead.
+  const themeDarkness = (theme) => (theme === "dark" ? 1 : 0);
+  let targetDarkness = themeDarkness(document.documentElement.dataset.theme);
+  let darknessProgress = targetDarkness;
+  function applySceneTheme() {
+    const darkness = THREE.MathUtils.smoothstep(darknessProgress, 0, 1);
+    lighting.setDarkness(darkness);
+    grass?.setDarkness(darkness);
+  }
+  function advanceSceneTheme(delta) {
+    if (darknessProgress === targetDarkness) return;
+    const step = delta / THEME_FADE_SECONDS;
+    darknessProgress += THREE.MathUtils.clamp(targetDarkness - darknessProgress, -step, step);
+    applySceneTheme();
   }
   let grass = null;
-  applySceneTheme(document.documentElement.dataset.theme);
+  applySceneTheme();
   updateLighting(performance.now());
 
   const textures = {
@@ -248,7 +262,7 @@ export async function initEmblemScene(stage, assets) {
         distanceField,
         lighting.uniforms,
       );
-      grass.setTheme(document.documentElement.dataset.theme || "light");
+      applySceneTheme();
       stage.dataset.physicsState = "ready";
       stage.dataset.physicsReadyMs = (performance.now() - assets.startedAt).toFixed(1);
       stage.dispatchEvent(new CustomEvent("emblem:ready", { bubbles: true }));
@@ -593,6 +607,7 @@ export async function initEmblemScene(stage, assets) {
 
     grass?.applyBrush(grassBrush.update(delta, brushTarget()), camera.position);
     updateGrass(now, delta);
+    advanceSceneTheme(delta);
     if (now - lightingTime > LIGHTING_INTERVAL_MS) updateLighting(now);
     renderer.render(scene, camera);
     if (!stage.dataset.motionPrimed) stage.dataset.motionPrimed = "true";
@@ -646,7 +661,11 @@ export async function initEmblemScene(stage, assets) {
   syncAnimation();
 
   function updateTheme(event) {
-    applySceneTheme(event.detail?.theme || document.documentElement.dataset.theme);
+    targetDarkness = themeDarkness(event.detail?.theme || document.documentElement.dataset.theme);
+    // Nothing to ease while the lion is off screen or motion is reduced.
+    if (animationFrame && !reducedMotion.matches) return;
+    darknessProgress = targetDarkness;
+    applySceneTheme();
   }
   window.addEventListener("portfolio:theme", updateTheme);
 

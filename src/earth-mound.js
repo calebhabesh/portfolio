@@ -290,8 +290,8 @@ export function createEarthMound(scene, groundY, emblemAxis, random, daylight) {
   scene.add(group);
 
   return {
-    setTheme(theme) {
-      uniforms.uSoilLight.value = theme === "dark" ? 0.88 : 1.12;
+    setDarkness(darkness) {
+      uniforms.uSoilLight.value = 1.12 + (0.88 - 1.12) * darkness;
     },
     dispose() {
       scene.remove(group);

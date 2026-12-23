@@ -115,7 +115,21 @@ function applyTheme(theme, persist = false) {
 }
 
 const savedTheme = readSavedTheme();
-applyTheme(savedTheme === "dark" || savedTheme === "light" ? savedTheme : systemTheme.matches ? "dark" : "light");
+let selectedTheme = savedTheme === "dark" || savedTheme === "light" ? savedTheme : systemTheme.matches ? "dark" : "light";
+applyTheme(selectedTheme);
+
+// Crossfade the whole page, canvases included, so every surface changes
+// together. The theme attribute lags a frame behind selectedTheme here.
+function switchTheme(theme, persist = false) {
+  selectedTheme = theme;
+  if (!document.startViewTransition || window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+    applyTheme(theme, persist);
+    return;
+  }
+  const transition = document.startViewTransition(() => applyTheme(theme, persist));
+  // A quick second click or a hidden tab skips the fade; the theme still applies.
+  transition.ready.catch(() => {});
+}
 
 // A touch tap releases within ~100ms, too soon for the header fill to ease
 // in. Hold the pressed look briefly so it fades in and back out smoothly.
@@ -138,11 +152,11 @@ for (const control of document.querySelectorAll(".header-grid-link, .theme-toggl
 }
 
 themeToggle?.addEventListener("click", () => {
-  applyTheme(root.dataset.theme === "dark" ? "light" : "dark", true);
+  switchTheme(selectedTheme === "dark" ? "light" : "dark", true);
 });
 
 systemTheme.addEventListener("change", (event) => {
-  if (!readSavedTheme()) applyTheme(event.matches ? "dark" : "light");
+  if (!readSavedTheme()) switchTheme(event.matches ? "dark" : "light");
 });
 
 const currentYearEl = document.querySelector("[data-current-year]");
