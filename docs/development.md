@@ -29,6 +29,7 @@ For a feature change, add the relevant commands below after the quick check:
 | Cards, dialogs, or galleries | `npm run test:cards` |
 | Grid, layout, or startup scrolling | `npm run test:grid` and `npm run test:scroll` |
 | Pointer trail | `npm run test:trail` |
+| Technology logo loop | `npm run test:logos` |
 | Paper texture | `npm run test:paper` |
 | Maze generation or drawing | `npm run test:maze` |
 | Footer signature | `npm run test:footer-signature` |
@@ -58,6 +59,10 @@ to use another installation. Screenshots go to the ignored `.artifacts/` directo
 Edit `src/data/projects.ts` and put project images in `public/projects/`.
 `npm run generate:projects` updates the static project markup in `index.html` for
 visitors without JavaScript; production builds run it automatically.
+
+Cards show small copies of each project's first image from `public/project-previews/`.
+Production builds bake them when projects or images change; run
+`npm run generate:previews` to refresh them for development. Dialogs still use the originals.
 
 Project search uses only `tags` and `additionalTags`. Comma-separated terms must
 all match the same project. Matching additional tags appear temporarily on the
@@ -120,6 +125,26 @@ The lion's grass parts around the cursor and springs back behind it.
 `src/grass-brush.js` follows the pointer, and `applyBrush` in
 `src/grass-field.js` pushes the existing blade springs, so parted grass still
 collides with the lion. Reduced motion turns it off.
+
+## Performance
+
+These choices keep scrolling and animation smooth. Check them before changing the code they cover:
+
+- The page background uses no `filter` and no `background-attachment: fixed`. Either
+  one repaints the screen on every scrolled frame. `.page-vignette` holds the
+  parts that stay with the viewport.
+- Badges have no `backdrop-filter`. There are about seventy, and each is a GPU pass.
+- The compositor moves the technology logos. Writing their position from a script
+  on each frame made the browser rebuild its layers.
+- Grass physics is the largest script cost. Its inner loop avoids allocation, and a
+  blade that touches nothing skips the remaining solver passes.
+- The scene reports its state in `data-` attributes ten times a second, and at once when
+  the motion state changes. Tests should wait for a value instead of reading the next frame.
+- The lion renders at 2x, then steps down to the display's density, 1.5x, and 1x if
+  frames stay slow.
+
+Scrolling runs apart from the main thread, so gaps between `requestAnimationFrame`
+calls do not show whether it stutters. Count presented frames in a trace instead.
 
 ## Resume
 

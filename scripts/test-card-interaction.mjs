@@ -514,7 +514,14 @@ try {
     ["fpga-pong", ["/projects/fpga-pong/board-demo-2024.webp", "/projects/fpga-pong/rtl-frame-2026.png"]],
   ]) {
     const preview = galleryPage.locator(`[data-project="${projectId}"] .project-card-preview`);
-    assert.equal(await preview.locator('img').getAttribute('src'), imagePaths[0]);
+    assert.equal(await preview.getAttribute('href'), imagePaths[0]);
+    // The card shows a small baked copy, never the full-size photo.
+    assert.equal(await preview.locator('img').getAttribute('src'),
+      `/project-previews/${imagePaths[0].replace("/projects/", "").replaceAll("/", "-").replace(/\.\w+$/, "")}.webp`);
+    assert.ok(await preview.locator('img').evaluate(async image => {
+      await image.decode();
+      return image.naturalWidth <= 408 && image.naturalHeight <= 318;
+    }), "Card previews must stay small.");
     assert.match(await preview.getAttribute('aria-label'), new RegExp(`View ${imagePaths.length} Images`));
     assert.match(await preview.innerText(), new RegExp(`${imagePaths.length} Images`));
     await preview.focus();

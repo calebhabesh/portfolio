@@ -1,6 +1,6 @@
 import React from "react";
 import { useIsPresent } from "motion/react";
-import { projects, type ProjectItem, type ProjectLink } from "../data/projects";
+import { previewSource, projects, type ProjectItem, type ProjectLink } from "../data/projects";
 import { CometCard } from "./ui/comet-card";
 import { ProjectSketch } from "./ProjectSketch";
 import { ProjectLinkIcon } from "./ProjectLinkButton";
@@ -191,7 +191,7 @@ export const ProjectCard: React.FC<ProjectCardProps> = ({ project, onExpand, exp
               >
                 <span className="project-card-preview-face">
                 <img
-                  src={previewImage.src}
+                  src={previewSource(previewImage)}
                   alt={previewImage.alt}
                   width={previewImage.width}
                   height={previewImage.height}

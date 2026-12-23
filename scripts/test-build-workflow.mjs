@@ -95,7 +95,7 @@ test("the check runner retains every full-suite command, reuses verification, an
   await writeFile(join(root, "scripts/build.mjs"), `import { beginBuild, finishBuild } from './build-cache.mjs';
 await beginBuild(); await finishBuild();`);
   const quick = ["test-build-workflow", "test-technology-search", "test-quick"];
-  const full = [...quick, "test-blueprint-grid", "test-load-scroll", "test-grid-pointer-trail", "test-paper-grain",
+  const full = [...quick, "test-blueprint-grid", "test-load-scroll", "test-grid-pointer-trail", "test-logo-loop", "test-paper-grain",
     "test-maze-pathfinding", "test-firefly-flight", "test-daylight", "test-grass-brush", "test-gutter-maze", "test-startup-performance", "test-card-interaction",
     "test-project-expansion", "test-search-expansion", "test-project-search", "test-footer-signature", "smoke"];
   for (const script of full) {

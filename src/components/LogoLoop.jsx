@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, memo } from 'react';
 import './LogoLoop.css';
 
-const ANIMATION_CONFIG = { SMOOTH_TAU: 0.25, MIN_COPIES: 2, COPY_HEADROOM: 2 };
+const ANIMATION_CONFIG = { SMOOTH_TAU: 0.25, MIN_COPIES: 2, COPY_HEADROOM: 2, SPARE_LAPS: 1000 };
 
 const toCssLength = value => (typeof value === 'number' ? `${value}px` : (value ?? undefined));
 
@@ -58,88 +58,97 @@ const useImageLoader = (seqRef, onLoad, dependencies) => {
   }, [onLoad, seqRef, dependencies]);
 };
 
+// The compositor moves the track, so scrolling logos need no work from the page
+// on each frame. One second of animation covers one pixel, which makes the
+// playback rate the speed in pixels per second.
 const useAnimationLoop = (trackRef, targetVelocity, seqWidth, seqHeight, isHovered, hoverSpeed, isVertical, dragRef) => {
-  const rafRef = useRef(null);
-  const lastTimestampRef = useRef(null);
+  const animationRef = useRef(null);
   const offsetRef = useRef(0);
   const velocityRef = useRef(0);
+  const rampRef = useRef(null);
+  const seqSize = isVertical ? seqHeight : seqWidth;
+  const target = isHovered && hoverSpeed !== undefined ? hoverSpeed : targetVelocity;
+  const targetRef = useRef(target);
+  targetRef.current = target;
 
-  const shiftBy = useCallback(delta => {
-    const seqSize = isVertical ? seqHeight : seqWidth;
-    if (!(seqSize > 0) || !trackRef.current) return;
-    offsetRef.current = ((offsetRef.current - delta) % seqSize + seqSize) % seqSize;
-    velocityRef.current = 0;
-    trackRef.current.style.transform = isVertical
-      ? `translate3d(0, ${-offsetRef.current}px, 0)`
-      : `translate3d(${-offsetRef.current}px, 0, 0)`;
-  }, [isVertical, seqHeight, seqWidth, trackRef]);
+  const readOffset = useCallback(() => {
+    const animation = animationRef.current;
+    if (animation && seqSize > 0) offsetRef.current = (Number(animation.currentTime) / 1000) % seqSize;
+    return offsetRef.current;
+  }, [seqSize]);
+
+  const setVelocity = useCallback(velocity => {
+    velocityRef.current = velocity;
+    const animation = animationRef.current;
+    if (!animation) return;
+    if (velocity === 0) {
+      animation.pause();
+      return;
+    }
+    animation.playbackRate = velocity;
+    if (animation.playState !== 'running') animation.play();
+  }, []);
+
+  // Ease toward the target speed, then leave the compositor to it.
+  const ramp = useCallback(() => {
+    cancelAnimationFrame(rampRef.current);
+    let previous = null;
+    const step = timestamp => {
+      const goal = targetRef.current;
+      if (dragRef.current || !animationRef.current) return;
+      const deltaTime = previous === null ? 0 : Math.max(0, timestamp - previous) / 1000;
+      previous = timestamp;
+      const velocity = velocityRef.current
+        + (goal - velocityRef.current) * (1 - Math.exp(-deltaTime / ANIMATION_CONFIG.SMOOTH_TAU));
+      const settled = Math.abs(goal - velocity) < 0.1;
+      setVelocity(settled ? goal : velocity);
+      if (!settled) rampRef.current = requestAnimationFrame(step);
+    };
+    rampRef.current = requestAnimationFrame(step);
+  }, [dragRef, setVelocity]);
 
   useEffect(() => {
     const track = trackRef.current;
-    if (!track) return;
-
-    const seqSize = isVertical ? seqHeight : seqWidth;
-
-    if (seqSize > 0) {
-      offsetRef.current = ((offsetRef.current % seqSize) + seqSize) % seqSize;
-      const transformValue = isVertical
-        ? `translate3d(0, ${-offsetRef.current}px, 0)`
-        : `translate3d(${-offsetRef.current}px, 0, 0)`;
-      track.style.transform = transformValue;
-    }
-
-    // A paused/offscreen loop needs no frame work. Reset the velocity so
-    // resuming retains the gentle acceleration used by the original loop.
-    if (targetVelocity === 0) {
-      velocityRef.current = 0;
-      return;
-    }
-
-    const animate = timestamp => {
-      if (lastTimestampRef.current === null) {
-        lastTimestampRef.current = timestamp;
-      }
-
-      const deltaTime = Math.max(0, timestamp - lastTimestampRef.current) / 1000;
-      lastTimestampRef.current = timestamp;
-
-      if (dragRef.current) {
-        velocityRef.current = 0;
-        rafRef.current = requestAnimationFrame(animate);
-        return;
-      }
-
-      const target = isHovered && hoverSpeed !== undefined ? hoverSpeed : targetVelocity;
-
-      const easingFactor = 1 - Math.exp(-deltaTime / ANIMATION_CONFIG.SMOOTH_TAU);
-      velocityRef.current += (target - velocityRef.current) * easingFactor;
-
-      if (seqSize > 0) {
-        let nextOffset = offsetRef.current + velocityRef.current * deltaTime;
-        nextOffset = ((nextOffset % seqSize) + seqSize) % seqSize;
-        offsetRef.current = nextOffset;
-
-        const transformValue = isVertical
-          ? `translate3d(0, ${-offsetRef.current}px, 0)`
-          : `translate3d(${-offsetRef.current}px, 0, 0)`;
-        track.style.transform = transformValue;
-      }
-
-      rafRef.current = requestAnimationFrame(animate);
-    };
-
-    rafRef.current = requestAnimationFrame(animate);
-
+    if (!track || !(seqSize > 0)) return;
+    const end = isVertical ? `translate3d(0, ${-seqSize}px, 0)` : `translate3d(${-seqSize}px, 0, 0)`;
+    const duration = seqSize * 1000;
+    const animation = track.animate(
+      [{ transform: 'translate3d(0, 0, 0)' }, { transform: end }],
+      { duration, iterations: Infinity }
+    );
+    animation.pause();
+    // Start many laps in, leaving room for loops that run backwards.
+    animation.currentTime = duration * ANIMATION_CONFIG.SPARE_LAPS + (offsetRef.current % seqSize) * 1000;
+    animationRef.current = animation;
+    if (velocityRef.current !== 0) setVelocity(velocityRef.current);
     return () => {
-      if (rafRef.current !== null) {
-        cancelAnimationFrame(rafRef.current);
-        rafRef.current = null;
-      }
-      lastTimestampRef.current = null;
+      readOffset();
+      animationRef.current = null;
+      animation.cancel();
     };
-  }, [targetVelocity, seqWidth, seqHeight, isHovered, hoverSpeed, isVertical, trackRef, dragRef]);
+  }, [seqSize, isVertical, trackRef, readOffset, setVelocity]);
 
-  return shiftBy;
+  useEffect(() => {
+    // A paused or offscreen loop stops at once and accelerates again later.
+    if (targetVelocity === 0) setVelocity(0);
+    else ramp();
+    return () => cancelAnimationFrame(rampRef.current);
+  }, [target, targetVelocity, seqSize, ramp, setVelocity]);
+
+  const shiftBy = useCallback(delta => {
+    const animation = animationRef.current;
+    if (!animation || !(seqSize > 0)) return;
+    const offset = ((readOffset() - delta) % seqSize + seqSize) % seqSize;
+    setVelocity(0);
+    animation.currentTime = (seqSize * ANIMATION_CONFIG.SPARE_LAPS + offset) * 1000;
+    offsetRef.current = offset;
+    if (!dragRef.current && targetRef.current !== 0) ramp();
+  }, [seqSize, dragRef, ramp, readOffset, setVelocity]);
+
+  const hold = useCallback(() => setVelocity(0), [setVelocity]);
+  const release = useCallback(() => { if (targetRef.current !== 0) ramp(); }, [ramp]);
+
+  return { shiftBy, hold, release };
 };
 
 export const LogoLoop = memo(
@@ -222,7 +231,7 @@ export const LogoLoop = memo(
 
     useImageLoader(seqRef, updateDimensions, [logos, gap, logoHeight, isVertical]);
 
-    const shiftBy = useAnimationLoop(trackRef, targetVelocity, seqWidth, seqHeight, isHovered, effectiveHoverSpeed, isVertical, dragRef);
+    const { shiftBy, hold, release } = useAnimationLoop(trackRef, targetVelocity, seqWidth, seqHeight, isHovered, effectiveHoverSpeed, isVertical, dragRef);
 
     const handlePointerDown = event => {
       if (!draggable || !event.isPrimary || event.button !== 0) return;
@@ -231,6 +240,7 @@ export const LogoLoop = memo(
         position: isVertical ? event.clientY : event.clientX
       };
       event.currentTarget.setPointerCapture(event.pointerId);
+      hold();
       setIsDragging(true);
     };
     const handlePointerMove = event => {
@@ -244,6 +254,7 @@ export const LogoLoop = memo(
       if (dragRef.current?.pointerId !== event.pointerId) return;
       dragRef.current = null;
       setIsDragging(false);
+      release();
       if (event.currentTarget.hasPointerCapture(event.pointerId))
         event.currentTarget.releasePointerCapture(event.pointerId);
     };

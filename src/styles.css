@@ -182,16 +182,16 @@ body {
   margin: 0;
   background-color: var(--paper);
   --blueprint-background-image:
-    radial-gradient(ellipse 80% 75% at 50% 40%, transparent 28%, var(--vignette-edge) 100%),
-    linear-gradient(to right,
-      var(--grid-line) 0 1px,
-      transparent 1px),
-    linear-gradient(to bottom,
-      var(--grid-line) 0 1px,
-      transparent 1px),
-    radial-gradient(ellipse 75% 70% at 50% 38%, var(--vignette-center), transparent 80%);
-  --blueprint-background-size: 100% 100%, var(--grid-unit) var(--grid-unit), var(--grid-unit) var(--grid-unit), 100% 100%;
-  --blueprint-background-position: 0 0, var(--grid-origin-x, 0px) 0, 0 0, 0 0;
+    linear-gradient(to right, var(--grid-line-stops)),
+    linear-gradient(to bottom, var(--grid-line-stops));
+  /* A 1px line, wrapped around each cell's edge. Fractional cell sizes already
+     soften it on standard displays; dense ones get the softness below. */
+  --grid-line-core: var(--grid-line);
+  --grid-line-soft: transparent;
+  --grid-line-stops: var(--grid-line-core) 0 1px, var(--grid-line-soft) 1px 2px,
+    transparent 2px calc(100% - 1px), var(--grid-line-soft) calc(100% - 1px);
+  --blueprint-background-size: var(--grid-unit) var(--grid-unit);
+  --blueprint-background-position: var(--grid-origin-x, 0px) 0, 0 0;
   color: var(--ink);
   font-family: var(--sans);
   font-size: 16px;
@@ -226,9 +226,6 @@ body {
   display: none;
 }
 
-/* Keep the softly blurred blueprint behind the sharp content and guides.
-   Document-sized rows preserve alignment while scrolling; the vignette
-   remains viewport anchored. */
 /* The head script sets data-layout-pending until the blueprint grid has
    measured and snapped the page. Entrances wait, then play from their
    final positions. */
@@ -248,6 +245,10 @@ body {
   }
 }
 
+/* Keep the soft blueprint behind the sharp content and guides.
+   Document-sized rows preserve alignment while scrolling. The softness is in
+   the gradients: a filter over the whole page, or a background fixed to the
+   viewport, would repaint the screen on every scrolled frame. */
 body::before {
   content: "";
   position: absolute;
@@ -257,8 +258,26 @@ body::before {
   background-image: var(--blueprint-background-image);
   background-size: var(--blueprint-background-size);
   background-position: var(--blueprint-background-position);
-  background-attachment: fixed, scroll, scroll, fixed;
-  filter: blur(0.6px);
+}
+
+/* The vignette stays with the viewport on its own layers: a pale center under
+   the blueprint and darker edges over it. */
+.page-vignette::before,
+.page-vignette::after {
+  content: "";
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+}
+
+.page-vignette::before {
+  z-index: -3;
+  background: radial-gradient(ellipse 75% 70% at 50% 38%, var(--vignette-center), transparent 80%);
+}
+
+.page-vignette::after {
+  z-index: -2;
+  background: radial-gradient(ellipse 80% 75% at 50% 40%, transparent 28%, var(--vignette-edge) 100%);
 }
 
 /* Fine speckle over the blurred blueprint, below the maze and pointer trail,
@@ -276,6 +295,11 @@ body::after {
 /* Keep each speck near one physical pixel on dense screens. */
 @media (min-resolution: 1.5dppx) {
   body::after { background-size: 128px 128px; }
+
+  body {
+    --grid-line-core: color-mix(in srgb, var(--grid-line) 60%, transparent);
+    --grid-line-soft: color-mix(in srgb, var(--grid-line) 20%, transparent);
+  }
 }
 
 #background-boxes-root {
@@ -977,10 +1001,14 @@ canvas:focus-visible {
 
 .technology-loop .logoloop__item img {
   max-width: calc(var(--grid-unit) * 2);
+}
+
+/* Tint the whole strip at once; a filter per logo means a hundred of them. */
+.technology-loop .logoloop__track {
   filter: brightness(0);
 }
 
-[data-theme="dark"] .technology-loop .logoloop__item img {
+[data-theme="dark"] .technology-loop .logoloop__track {
   filter: brightness(0) invert(1);
 }
 
@@ -2054,15 +2082,14 @@ body:has(.project-dialog-overlay) .project-hover-background {
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--green) 42%, transparent);
 }
 
-/* A dark glass surface blurs the paper beneath badges and notes. */
+/* A dark glass surface over the paper beneath badges and notes. The paper is
+   nearly even, so blurring it would cost a pass per badge and barely show. */
 .project-box-tags li,
 .project-evidence {
   --technology-match-ink: #f4d98c;
   --technology-prose-match-ink: #f4d98c;
   background: var(--tech-tag-bg);
   background-image: linear-gradient(135deg, rgba(255, 255, 255, 0.045), transparent 65%);
-  -webkit-backdrop-filter: blur(12px) saturate(115%);
-  backdrop-filter: blur(12px) saturate(115%);
   box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.12), 0 2px 6px rgba(0, 0, 0, 0.12);
 }
 
@@ -3090,19 +3117,9 @@ body:has(.project-dialog-overlay) .projects-scroll-arrow {
 }
 
 @media (hover: none) and (pointer: coarse) {
-  body::before {
-    filter: none;
-  }
-
   #background-boxes-root,
   .comet-glare {
     display: none;
-  }
-
-  .project-box-tags li,
-  .project-evidence {
-    -webkit-backdrop-filter: none;
-    backdrop-filter: none;
   }
 }
 

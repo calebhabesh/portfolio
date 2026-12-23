@@ -17,10 +17,17 @@ const THEME_FADE_SECONDS = 0.45;
 const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
 // Render at 2x. Standard displays scale it down, which smooths the bevels and
 // grass while they move; high-density displays already need it. A device that
-// cannot keep up drops to its own density.
+// cannot keep up drops to its own density, then one step at a time to 1x.
 const RENDER_PIXEL_RATIO = 2;
+const REDUCED_PIXEL_RATIOS = [1.5, 1];
 const SLOW_FRAME_SECONDS = 1 / 40;
+// Below the display's own density, act only under 30fps. Phones in low-power
+// mode cap every page at 30fps, and fewer pixels would not help them.
+const VERY_SLOW_FRAME_SECONDS = 1 / 28;
 const SLOW_FRAME_LIMIT = 30;
+// The scene reports its state on the stage element. Writing attributes makes
+// the browser recheck styles, so readings between changes of state are spaced.
+const REPORT_INTERVAL_MS = 100;
 const LIGHTING_INTERVAL_MS = 30_000;
 const MODEL_HEIGHT = 1.94;
 const MODEL_CENTER_Y = 0;
@@ -217,7 +224,11 @@ export async function initEmblemScene(stage, assets) {
   });
   emblem.add(model);
 
-  const floorSafetyRadius = measureModelSafetyRadius(model, emblem);
+  // The collision field stores this radius. Measuring it here reads every vertex.
+  const storedRadius = await collisionFieldPromise.then((field) => field.floorSafetyRadius, () => null);
+  const floorSafetyRadius = storedRadius === null || import.meta.env.DEV
+    ? measureModelSafetyRadius(model, emblem)
+    : storedRadius;
   const fixedPivotY = Math.max(
     0,
     GROUND_Y + FLOOR_CLEARANCE + floorSafetyRadius,
@@ -501,11 +512,16 @@ export async function initEmblemScene(stage, assets) {
     if (!isVisible || document.hidden) return;
 
     const devicePixelRatio = Math.min(window.devicePixelRatio, RENDER_PIXEL_RATIO);
-    if (pixelRatio > devicePixelRatio) {
+    const aboveDisplay = pixelRatio > devicePixelRatio;
+    const lowerRatio = aboveDisplay ? devicePixelRatio
+      : REDUCED_PIXEL_RATIOS.find((ratio) => ratio < pixelRatio);
+    if (lowerRatio) {
       // Count sustained slowness, forgiving the odd hitch.
-      slowFrames = Math.max(0, slowFrames + (delta > SLOW_FRAME_SECONDS ? 1 : -1));
+      const slow = delta > (aboveDisplay ? SLOW_FRAME_SECONDS : VERY_SLOW_FRAME_SECONDS);
+      slowFrames = Math.max(0, slowFrames + (slow ? 1 : -1));
       if (slowFrames > SLOW_FRAME_LIMIT) {
-        pixelRatio = devicePixelRatio;
+        slowFrames = 0;
+        pixelRatio = lowerRatio;
         resize();
       }
     }
@@ -588,25 +604,9 @@ export async function initEmblemScene(stage, assets) {
 
     emblem.quaternion.copy(motion.current);
     emblem.updateMatrixWorld(true);
-    stage.dataset.orientation = [
-      motion.current.x,
-      motion.current.y,
-      motion.current.z,
-      motion.current.w,
-    ].map((value) => value.toFixed(5)).join(",");
-    stage.dataset.orientationOffset = motion.current.angleTo(ambientOrientation).toFixed(5);
-    stage.dataset.motionState = motion.dragging
-      ? "dragging"
-      : motion.returning ? "returning" : "idle";
-    stage.dataset.floorClearance = (
-      fixedPivotY - floorSafetyRadius - GROUND_Y
-    ).toFixed(5);
-    stage.dataset.pivotY = emblem.position.y.toFixed(5);
-    stage.dataset.angularSpeed = motion.angularVelocity.length().toFixed(5);
-    stage.dataset.dragAngularSpeed = motion.dragAngularSpeed.toFixed(5);
-
     grass?.applyBrush(grassBrush.update(delta, brushTarget()), camera.position);
-    updateGrass(now, delta);
+    const physicsMs = updateGrass(now, delta);
+    reportState(now, physicsMs);
     advanceSceneTheme(delta);
     if (now - lightingTime > LIGHTING_INTERVAL_MS) updateLighting(now);
     renderer.render(scene, camera);
@@ -615,24 +615,49 @@ export async function initEmblemScene(stage, assets) {
     previousColliderPosition.copy(emblem.position);
   }
 
+  let reportedAt = -Infinity;
+  let reportedMotion;
+  function reportState(now, physicsMs) {
+    const motionState = motion.dragging
+      ? "dragging"
+      : motion.returning ? "returning" : "idle";
+    if (motionState === reportedMotion && now - reportedAt < REPORT_INTERVAL_MS) return;
+    reportedAt = now;
+    reportedMotion = motionState;
+    stage.dataset.motionState = motionState;
+    stage.dataset.orientation = [
+      motion.current.x,
+      motion.current.y,
+      motion.current.z,
+      motion.current.w,
+    ].map((value) => value.toFixed(5)).join(",");
+    stage.dataset.orientationOffset = motion.current.angleTo(ambientOrientation).toFixed(5);
+    stage.dataset.floorClearance = (
+      fixedPivotY - floorSafetyRadius - GROUND_Y
+    ).toFixed(5);
+    stage.dataset.pivotY = emblem.position.y.toFixed(5);
+    stage.dataset.angularSpeed = motion.angularVelocity.length().toFixed(5);
+    stage.dataset.dragAngularSpeed = motion.dragAngularSpeed.toFixed(5);
+    stage.dataset.physicsMs = physicsMs.toFixed(2);
+    if (!grass) return;
+    stage.dataset.collisionEvents = String(grass.collisionEvents);
+    stage.dataset.grassBend = grass.maximumBend.toFixed(5);
+    stage.dataset.grassPenetration = grass.maximumPenetration.toFixed(5);
+  }
+
+  // Returns how long the physics took, in milliseconds.
   function updateGrass(now, delta) {
-    if (grass) {
-      const physicsStart = performance.now();
-      grass.update(
-        now / 1000,
-        delta,
-        previousOrientation,
-        motion.current,
-        previousColliderPosition,
-        emblem.position,
-      );
-      stage.dataset.physicsMs = (performance.now() - physicsStart).toFixed(2);
-      stage.dataset.collisionEvents = String(grass.collisionEvents);
-      stage.dataset.grassBend = grass.maximumBend.toFixed(5);
-      stage.dataset.grassPenetration = grass.maximumPenetration.toFixed(5);
-    } else {
-      stage.dataset.physicsMs = "0.00";
-    }
+    if (!grass) return 0;
+    const physicsStart = performance.now();
+    grass.update(
+      now / 1000,
+      delta,
+      previousOrientation,
+      motion.current,
+      previousColliderPosition,
+      emblem.position,
+    );
+    return performance.now() - physicsStart;
   }
 
   // Prepare the complete scene before revealing it so grass and shaders do not pop in.

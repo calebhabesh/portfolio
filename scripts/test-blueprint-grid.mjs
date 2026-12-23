@@ -66,10 +66,11 @@ async function checkGrid(page) {
       sectionHeader: rect(document.querySelector(".project-section-header")),
       search: rect(document.querySelector(".project-search-field")),
       columns: Number(body.getPropertyValue("--grid-columns")),
-      row: parseFloat(background.backgroundSize.split(",")[2].trim().split(" ").at(-1)),
-      origin: parseFloat(background.backgroundPosition.split(",")[2].trim().split(" ").at(-1)),
-      columnOrigin: parseFloat(background.backgroundPosition.split(",")[1].trim().split(" ")[0]),
-      attachment: background.backgroundAttachment,
+      row: parseFloat(background.backgroundSize.split(",")[1].trim().split(" ").at(-1)),
+      origin: parseFloat(background.backgroundPosition.split(",")[1].trim().split(" ").at(-1)),
+      columnOrigin: parseFloat(background.backgroundPosition.split(",")[0].trim().split(" ")[0]),
+      attachment: background.backgroundAttachment, filter: background.filter,
+      vignettes: ["::before", "::after"].map(name => getComputedStyle(document.querySelector(".page-vignette"), name).position),
       photo: rect(document.querySelector(".hero-headshot")),
       photoCorners: [...document.querySelectorAll(".headshot-frame .project-frame-corner")].map(corner => {
         const bounds = rect(corner);
@@ -97,7 +98,9 @@ async function checkGrid(page) {
   const edge = geometry.shell.x + geometry.shell.width;
   near(geometry.origin, 0, "Background rows must start at document y=0");
   const attachments = geometry.attachment.split(",").map(value => value.trim());
-  assert.deepEqual(attachments, ["fixed", "scroll", "scroll", "fixed"], "Grid rows must scroll with the crosses");
+  assert.ok(attachments.every(value => value === "scroll"), "Grid rows must scroll with the crosses, without repainting the screen");
+  assert.equal(geometry.filter, "none", "The grid must not filter the whole page");
+  assert.deepEqual(geometry.vignettes, ["fixed", "fixed"], "The vignette must stay with the viewport");
   near(geometry.shell.x, geometry.columnOrigin + Math.round((geometry.shell.x - geometry.columnOrigin) / unit) * unit,
     "Centered content must start on a grid column");
   assert.ok(unit >= 45 && unit <= 60, "Mobile and desktop must keep similar, spacious cell sizes");

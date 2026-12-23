@@ -27,7 +27,7 @@ try {
     }
     if (suite === "full") {
       for (const script of [
-        "test-blueprint-grid", "test-load-scroll", "test-grid-pointer-trail", "test-paper-grain",
+        "test-blueprint-grid", "test-load-scroll", "test-grid-pointer-trail", "test-logo-loop", "test-paper-grain",
         "test-maze-pathfinding", "test-firefly-flight", "test-daylight", "test-grass-brush", "test-gutter-maze", "test-startup-performance", "test-card-interaction",
         "test-project-expansion", "test-search-expansion", "test-project-search", "test-footer-signature", "smoke",
       ]) await timed(script, process.execPath, [`scripts/${script}.mjs`]);

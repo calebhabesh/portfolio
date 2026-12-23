@@ -186,7 +186,8 @@ try {
       if (query === "AWS") assert.match(await page.locator('[data-project="linewatch"] .project-box-tags').innerText(), /AWS \(Lab\)/);
       if (query === "J" || query === "Mos" || query === "React") {
         await mkdir(new URL("../.artifacts/", import.meta.url), { recursive: true });
-        await page.screenshot({ path: `.artifacts/search-${query.toLowerCase()}-${width}-${theme}.png`, fullPage: true });
+        // A full-page capture resizes the page, which remeasures the filtered cards.
+        await page.screenshot({ path: `.artifacts/search-${query.toLowerCase()}-${width}-${theme}.png` });
       }
       if (reducedMotion === "reduce") assert.equal(await page.locator(".project-card-animate").evaluateAll(cards =>
         cards.flatMap(card => card.getAnimations()).filter(animation => animation.playState === "running").length), 0);

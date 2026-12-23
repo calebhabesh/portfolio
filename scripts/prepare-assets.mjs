@@ -25,6 +25,10 @@ for (const step of [
     outputs: ["src/assets/emblem-textures/relief-front.webp", "src/assets/emblem-textures/relief-back.webp"],
   },
   {
+    name: "project-previews", script: "scripts/generate-project-previews.mjs",
+    inputs: ["src/data/projects.ts", "public/projects"], outputs: ["public/project-previews"],
+  },
+  {
     name: "paper", script: "scripts/generate-paper-grain.mjs",
     inputs: ["src/assets/paper-grain.svg"], outputs: ["src/assets/paper-grain.webp"],
   },

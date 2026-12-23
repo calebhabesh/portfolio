@@ -15,7 +15,6 @@ const MAX_ROTATION_PER_SUBSTEP = 0.035;
 const MAX_TRANSLATION_PER_SUBSTEP = 0.035;
 const MAX_TIME_PER_SUBSTEP = 0.02;
 const DISTANCE_FIELD_CELL_SIZE = 0.035;
-const BEND_EXPONENT = 1;
 const MAX_NORMALIZED_BEND = 1;
 // How far the cursor parts a blade, as a share of its height, and how much of
 // its own movement it passes on.
@@ -655,6 +654,8 @@ export function createGrassField(scene, collider, groundY, distanceField, daylig
   if (!distanceField) throw new Error("The precomputed grass collision field is missing.");
   const distanceFieldBuildTime = 0;
   const inverseOrientation = new THREE.Quaternion();
+  const inverseMatrix = new THREE.Matrix4();
+  const inverseRotation = inverseMatrix.elements;
   const probePoint = new THREE.Vector3();
   const tuftCenter = new THREE.Vector3();
   const localPoint = new THREE.Vector3();
@@ -684,11 +685,21 @@ export function createGrassField(scene, collider, groundY, distanceField, daylig
     blade.bend.addScaledVector(blade.velocity, delta);
   }
 
-  function positionProbe(state, blade, template, bladeIndex, heightRatio, time) {
-    const bendWeight = Math.pow(heightRatio, BEND_EXPONENT);
+  // Wind is constant within a physics step, so each blade needs it only once.
+  let windX = 0;
+  let windZ = 0;
+  function setBladeWind(state, bladeIndex, time) {
+    const spatialPhase = state.phase + bladeIndex * 0.43
+      + state.root.x * 1.7 + state.root.z * 2.1;
+    const fineWind = Math.sin(time * 1.73 + spatialPhase * 1.61) * 0.008;
+    windX = Math.sin(time * 0.82 + spatialPhase) * 0.018 + fineWind;
+    windZ = Math.cos(time * 0.67 + spatialPhase * 1.23) * 0.012 + fineWind * 0.45;
+  }
+
+  function positionProbe(state, blade, template, heightRatio) {
     const bladeWorldHeight = state.height * template.height;
     const normalizedBend = THREE.MathUtils.clamp(
-      blade.bend.length() / Math.max(0.001, bladeWorldHeight),
+      Math.sqrt(blade.bend.x * blade.bend.x + blade.bend.y * blade.bend.y) / Math.max(0.001, bladeWorldHeight),
       0,
       MAX_NORMALIZED_BEND,
     );
@@ -697,31 +708,35 @@ export function createGrassField(scene, collider, groundY, distanceField, daylig
     const curve = heightRatio * heightRatio;
     const templateX = template.rootX + template.leanX * curve;
     const templateZ = template.rootZ + template.leanZ * curve;
-    const spatialPhase = state.phase + bladeIndex * 0.43
-      + state.root.x * 1.7 + state.root.z * 2.1;
-    const broadWind = Math.sin(time * 0.82 + spatialPhase) * 0.018;
-    const fineWind = Math.sin(time * 1.73 + spatialPhase * 1.61) * 0.008;
-    const windX = broadWind + fineWind;
-    const windZ = Math.cos(time * 0.67 + spatialPhase * 1.23) * 0.012
-      + fineWind * 0.45;
-    const localX = templateX + windX * bendWeight;
-    const localZ = templateZ + windZ * bendWeight;
+    const localX = templateX + windX * heightRatio;
+    const localZ = templateZ + windZ * heightRatio;
     return probePoint.set(
       state.root.x + state.rotationCos * localX + state.rotationSin * localZ
-        + blade.bend.x * bendWeight,
+        + blade.bend.x * heightRatio,
       state.root.y + bladeWorldHeight * heightRatio * heightCompression,
       state.root.z - state.rotationSin * localX + state.rotationCos * localZ
-        + blade.bend.y * bendWeight,
+        + blade.bend.y * heightRatio,
     );
+  }
+
+  // Bring the current probe into the lion's frame and measure its distance.
+  function probeDistance(colliderPosition) {
+    const x = probePoint.x - colliderPosition.x;
+    const y = probePoint.y - colliderPosition.y;
+    const z = probePoint.z - colliderPosition.z;
+    localPoint.set(
+      inverseRotation[0] * x + inverseRotation[4] * y + inverseRotation[8] * z,
+      inverseRotation[1] * x + inverseRotation[5] * y + inverseRotation[9] * z,
+      inverseRotation[2] * x + inverseRotation[6] * y + inverseRotation[10] * z,
+    );
+    return distanceField.distanceAt(localPoint.x, localPoint.y, localPoint.z);
   }
 
   function resolveProbe(
     state,
     blade,
     template,
-    bladeIndex,
     heightRatio,
-    time,
     delta,
     previousColliderOrientation,
     currentColliderOrientation,
@@ -730,13 +745,8 @@ export function createGrassField(scene, collider, groundY, distanceField, daylig
     sweepDistance,
     measureResidual,
   ) {
-    const bendWeight = Math.pow(heightRatio, BEND_EXPONENT);
-    positionProbe(state, blade, template, bladeIndex, heightRatio, time);
-    localPoint
-      .copy(probePoint)
-      .sub(currentColliderPosition)
-      .applyQuaternion(inverseOrientation);
-    const signedDistance = distanceField.sampleDistance(localPoint);
+    positionProbe(state, blade, template, heightRatio);
+    const signedDistance = probeDistance(currentColliderPosition);
     const effectiveRadius = COLLISION_RADIUS + Math.min(sweepDistance * 0.35, 0.04);
     if (!Number.isFinite(signedDistance) || signedDistance >= effectiveRadius) return false;
 
@@ -787,12 +797,12 @@ export function createGrassField(scene, collider, groundY, distanceField, daylig
     }
 
     const bendCorrection = penetration
-      / (Math.max(0.1, bendWeight) * Math.max(0.24, lateralAuthority));
+      / (Math.max(0.1, heightRatio) * Math.max(0.24, lateralAuthority));
     blade.bend.addScaledVector(lateral, bendCorrection);
     const inverseDelta = 1 / Math.max(delta, 1 / 1000);
     blade.velocity.multiplyScalar(0.78);
-    blade.velocity.x += surfaceDelta.x * inverseDelta * 0.32 * bendWeight;
-    blade.velocity.y += surfaceDelta.z * inverseDelta * 0.32 * bendWeight;
+    blade.velocity.x += surfaceDelta.x * inverseDelta * 0.32 * heightRatio;
+    blade.velocity.y += surfaceDelta.z * inverseDelta * 0.32 * heightRatio;
     blade.velocity.addScaledVector(lateral, penetration * inverseDelta * 0.012);
 
     const maximumOffset = state.height * template.height * MAX_NORMALIZED_BEND;
@@ -800,13 +810,8 @@ export function createGrassField(scene, collider, groundY, distanceField, daylig
       blade.bend.setLength(maximumOffset);
     }
     if (measureResidual) {
-      positionProbe(state, blade, template, bladeIndex, heightRatio, time);
-      localPoint
-        .copy(probePoint)
-        .sub(currentColliderPosition)
-        .applyQuaternion(inverseOrientation);
-      const residualDistance = distanceField.sampleDistance(localPoint);
-      const residualPenetration = -residualDistance;
+      positionProbe(state, blade, template, heightRatio);
+      const residualPenetration = -probeDistance(currentColliderPosition);
       if (
         Number.isFinite(residualPenetration)
         && residualPenetration > maximumPenetration
@@ -826,14 +831,15 @@ export function createGrassField(scene, collider, groundY, distanceField, daylig
     currentColliderPosition,
   ) {
     inverseOrientation.copy(currentColliderOrientation).invert();
+    inverseMatrix.makeRotationFromQuaternion(inverseOrientation);
     const sweepDistance = Math.min(
       collider.radius * previousColliderOrientation.angleTo(currentColliderOrientation)
         + previousColliderPosition.distanceTo(currentColliderPosition),
       collider.radius * 0.3,
     );
 
-    states.forEach((state) => {
-      state.blades.forEach((blade) => integrateBlade(blade, delta));
+    for (const state of states) {
+      for (const blade of state.blades) integrateBlade(blade, delta);
 
       tuftCenter
         .set(state.root.x, state.root.y + state.height * 0.52, state.root.z)
@@ -842,19 +848,20 @@ export function createGrassField(scene, collider, groundY, distanceField, daylig
       const broadphaseRadius = state.height * 0.72 + CONTACT_SEARCH_RADIUS + sweepDistance;
       const canContact = distanceField.bounds.distanceToPoint(tuftCenter) <= broadphaseRadius;
 
-      state.blades.forEach((blade, bladeIndex) => {
+      for (let bladeIndex = 0; bladeIndex < BLADE_COUNT; bladeIndex += 1) {
+        const blade = state.blades[bladeIndex];
         const template = bladeTemplates[bladeIndex];
         if (canContact) {
+          setBladeWind(state, bladeIndex, time);
           for (let iteration = 0; iteration < CONTACT_SOLVER_ITERATIONS; iteration += 1) {
-            PROBE_LEVELS.forEach((heightRatio) => {
+            let touched = false;
+            for (const heightRatio of PROBE_LEVELS) {
               if (
                 resolveProbe(
                   state,
                   blade,
                   template,
-                  bladeIndex,
                   heightRatio,
-                  time,
                   delta,
                   previousColliderOrientation,
                   currentColliderOrientation,
@@ -865,8 +872,11 @@ export function createGrassField(scene, collider, groundY, distanceField, daylig
                 )
               ) {
                 collisionEvents += 1;
+                touched = true;
               }
-            });
+            }
+            // Nothing moved this blade, so another pass would find the same.
+            if (!touched) break;
           }
         }
 
@@ -879,9 +889,8 @@ export function createGrassField(scene, collider, groundY, distanceField, daylig
         if (blade.velocity.lengthSq() > maximumVelocity * maximumVelocity) {
           blade.velocity.setLength(maximumVelocity);
         }
-
-      });
-    });
+      }
+    }
   }
 
   // Part the grass around the cursor. `brush` holds the slopes of its ray from

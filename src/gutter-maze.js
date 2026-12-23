@@ -14,7 +14,11 @@ const ACTIVE_FADE_IN_MS = 320;
 const ENTRY_MS = 800;
 const EXIT_MS = 700;
 const PULSE_MS = 3600;
-const FRAME_MS = 1000 / 60;
+// Allow for clock jitter, so a 60Hz display never skips every other frame.
+const FRAME_MS = 1000 / 60 - 2;
+// The faint search squares cover two page-tall canvases, which are costly to
+// redraw. Their slow fades look the same at 30fps.
+const SEARCH_FRAME_MS = 1000 / 30 - 2;
 const RUNNER_DELAY_MS = 260;
 const RUNNER_MS = 2600;
 const RUNNER_CELLS = 12;
@@ -209,7 +213,7 @@ export function initGutterMazes() {
   document.body.append(container);
   const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
   let geometry, courses = [], frame, measureFrame;
-  let elapsed = 0, previousTime, paintedAt = -Infinity, revealedAt = ENTRY_MS, round = 0, resolvedAt;
+  let elapsed = 0, previousTime, paintedAt = -Infinity, searchPaintedAt = -Infinity, revealedAt = ENTRY_MS, round = 0, resolvedAt;
   let activeUpdatedAt = ENTRY_MS;
   // One round keeps its progress and every size it has been drawn at, so
   // zooming in and back out returns to the same walls and search.
@@ -485,8 +489,9 @@ export function initGutterMazes() {
         container.style.setProperty("--maze-round-opacity", String(opacity));
       }
       if (resolvedAt !== undefined && elapsed < resolvedAt + PULSE_MS) paintRunners();
-      if (searchPaintPending) {
+      if (searchPaintPending && now - searchPaintedAt >= SEARCH_FRAME_MS) {
         paintSearches();
+        searchPaintedAt = now;
         const fadingSearch = elapsed >= revealedAt && elapsed < revealedAt + REVEAL_FADE_MS;
         const fadingActive = resolvedAt === undefined
           ? elapsed >= activeUpdatedAt && elapsed < activeUpdatedAt + ACTIVE_FADE_OUT_MS + ACTIVE_FADE_IN_MS

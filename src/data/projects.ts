@@ -22,6 +22,12 @@ export interface ProjectImage {
   height: number;
 }
 
+// Cards show a small copy, baked by scripts/generate-project-previews.mjs.
+export function previewSource(image: ProjectImage) {
+  const name = image.src.replace("/projects/", "").replaceAll("/", "-").replace(/\.\w+$/, "");
+  return `/project-previews/${name}.webp`;
+}
+
 export interface ProjectItem {
   id: string;
   tone: "sage" | "slate" | "clay" | "ochre" | "lilac" | "teal" | "orange" | "rose";
