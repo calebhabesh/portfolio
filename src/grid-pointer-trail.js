@@ -13,9 +13,6 @@ export function initGridPointerTrail(canvas) {
   const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
   const finePointer = matchMedia("(any-pointer: fine)");
   const cardFrames = [...document.querySelectorAll(".project-frame")];
-  const searchField = document.querySelector(".project-search-field");
-  const technologyLoop = document.querySelector(".technology-loop");
-  const headerControls = [...document.querySelectorAll(".header-grid-link, .theme-toggle")];
   const cells = new Map();
   let occupiedCells = [];
   let frame;
@@ -35,9 +32,12 @@ export function initGridPointerTrail(canvas) {
   };
 
   const reserveContent = () => {
-    // Reserve document cells occupied by cards, portrait, search, logos, and header
-    // controls. Account for rounding at edges without reserving a spare row.
-    occupiedCells = [...cardFrames, document.querySelector(".headshot-frame"), searchField, technologyLoop, ...headerControls].filter(Boolean).map(element => {
+    // Reserve document cells hidden behind the solid cards and portrait. Account
+    // for rounding at edges without reserving a spare row. The lion's area is
+    // kept clear too, since its grass already moves with the cursor; cells lit
+    // on the way in fade out as usual. The trail shows everywhere else,
+    // including through the glass search bar and header.
+    occupiedCells = [...cardFrames, document.querySelector(".headshot-frame"), document.querySelector("#emblem-canvas")].filter(Boolean).map(element => {
       const rect = element.getBoundingClientRect();
       return {
         firstColumn: Math.floor((rect.left - originX) / unit + 0.001),
@@ -119,7 +119,7 @@ export function initGridPointerTrail(canvas) {
   };
 
   const isReservedContent = event => event.target instanceof Element
-    && Boolean(event.target.closest(".project-frame, .headshot-frame, .project-search-field, .technology-loop, .header-grid-link, .theme-toggle"));
+    && Boolean(event.target.closest(".project-frame, .headshot-frame"));
   const onPointerOver = event => {
     if (reducedMotion.matches || !finePointer.matches || event.pointerType === "touch") return;
     if (isReservedContent(event)) clear();
@@ -141,12 +141,11 @@ export function initGridPointerTrail(canvas) {
   // without changing or independently rounding the existing grid.
   const observer = new MutationObserver(measure);
   observer.observe(root, { attributes: true, attributeFilter: ["style", "data-theme"] });
-  const hero = technologyLoop?.closest(".hero");
+  const hero = document.querySelector(".technology-loop")?.closest(".hero");
   if (hero) observer.observe(hero, { attributes: true, attributeFilter: ["style"] });
   const frameObserver = new ResizeObserver(measure);
   cardFrames.forEach(element => frameObserver.observe(element));
-  if (searchField) frameObserver.observe(searchField);
-  if (technologyLoop) frameObserver.observe(technologyLoop);
+  if (hero) frameObserver.observe(hero);
   window.addEventListener("pointermove", onPointerMove, { passive: true });
   window.addEventListener("pointerover", onPointerOver, { passive: true });
   window.addEventListener("resize", measure, { passive: true });

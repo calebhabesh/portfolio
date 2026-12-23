@@ -119,51 +119,34 @@ try {
       || fill.y + fill.height <= sweep.y + 0.75 || fill.y >= sweep.y + sweep.height - 0.75),
       "Fast pointer sweeps must skip the grid cells occupied by a card.");
 
-    const searchBounds = await page.locator('.project-search-field').boundingBox();
+    // The lion's grass follows the cursor, so the trail stays out of its area.
+    const lion = await page.locator('#emblem-canvas').boundingBox();
+    await page.mouse.move(lion.x - sweepUnit * 1.5, lion.y + lion.height / 2);
+    await settle(page);
     await page.evaluate(() => { window.trailPaints = []; });
-    await page.mouse.move(searchBounds.x - sweepUnit * 1.5, searchBounds.y + searchBounds.height / 2);
+    await page.mouse.move(lion.x + lion.width / 2, lion.y + lion.height / 2);
     await settle(page);
-    await page.mouse.move(searchBounds.x + searchBounds.width + sweepUnit * 1.5, searchBounds.y + searchBounds.height / 2);
-    await settle(page);
-    const searchFills = await page.evaluate(() => window.trailPaints);
-    assert.ok(searchFills.length > 0, "Search sweeps should still paint open grid cells.");
-    assert.ok(searchFills.every(fill => fill.x + fill.width <= searchBounds.x + 0.75
-      || fill.x >= searchBounds.x + searchBounds.width - 0.75
-      || fill.y + fill.height <= searchBounds.y + 0.75
-      || fill.y >= searchBounds.y + searchBounds.height - 0.75),
-      "Fast pointer sweeps must skip cells beneath the glass search field.");
-    await page.getByRole('searchbox').hover();
-    await settle(page);
-    assert.equal(await hasColor(page), false, "Entering search must clear the trail.");
-    await page.locator('.project-search-field > svg').hover();
-    await settle(page);
-    assert.equal(await hasColor(page), false, "Search icons must also suppress the trail.");
+    const lionFills = await page.evaluate(() => window.trailPaints);
+    assert.ok(lionFills.length > 0, "Cells beside the lion must still light up.");
+    assert.ok(lionFills.every(fill => fill.x + fill.width <= lion.x + 0.75 || fill.x >= lion.x + lion.width - 0.75
+      || fill.y + fill.height <= lion.y + 0.75 || fill.y >= lion.y + lion.height - 0.75),
+      "The trail must stay out from behind the lion.");
+    await page.waitForTimeout(750);
+    assert.equal(await hasColor(page), false, "Cells lit on the way to the lion must fade out.");
 
-    for (const width of [1440, 390]) {
-      await page.setViewportSize({ width, height: 950 });
-      await page.evaluate(() => window.scrollTo({ top: 0, behavior: "instant" }));
+    // Solid content blocks the trail, but it shows through glass controls. It shows through glass controls.
+    for (const selector of ['.project-search-field', '.header-nav', '.technology-loop']) {
+      const bounds = await page.locator(selector).boundingBox();
+      const y = bounds.y + bounds.height / 2;
+      await page.mouse.move(bounds.x - sweepUnit * 1.5, y);
       await settle(page);
-      const headerBounds = await page.locator('.header-nav').boundingBox();
-      const headerUnit = await page.evaluate(() => parseFloat(document.documentElement.style.getPropertyValue('--grid-unit')));
       await page.evaluate(() => { window.trailPaints = []; });
-      await page.mouse.move(headerBounds.x - headerUnit * 1.5, headerBounds.y + headerBounds.height / 2);
+      await page.mouse.move(bounds.x + bounds.width / 2, y);
       await settle(page);
-      await page.mouse.move(Math.min(width - 1, headerBounds.x + headerBounds.width + headerUnit / 2), headerBounds.y + headerBounds.height / 2);
-      await settle(page);
-      const headerFills = await page.evaluate(() => window.trailPaints);
-      assert.ok(headerFills.length > 0, "Header sweeps must still paint surrounding open cells.");
-      assert.ok(headerFills.every(fill => fill.x + fill.width <= headerBounds.x + 0.75
-        || fill.x >= headerBounds.x + headerBounds.width - 0.75
-        || fill.y + fill.height <= headerBounds.y + 0.75 || fill.y >= headerBounds.y + headerBounds.height - 0.75),
-        "Fast sweeps must skip every cell occupied by a header control.");
-      for (const control of await page.locator('.header-nav > a, .header-nav > button').all()) {
-        await control.hover();
-        await settle(page);
-        assert.equal(await hasColor(page), false, "Entering a header control must clear the trail.");
-        await control.locator('svg').last().hover({ force: true });
-        await settle(page);
-        assert.equal(await hasColor(page), false, "Header icons must also suppress the trail.");
-      }
+      assert.equal(await hasColor(page), true, `The trail must continue over ${selector}.`);
+      const fills = await page.evaluate(() => window.trailPaints);
+      assert.ok(fills.some(fill => fill.x > bounds.x && fill.x < bounds.x + bounds.width / 2
+        && fill.y < y && fill.y + fill.height > y), `The trail must paint the cells under ${selector}.`);
     }
     await page.setViewportSize({ width: 1440, height: 950 });
     await settle(page);
