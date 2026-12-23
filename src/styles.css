@@ -52,9 +52,6 @@
   --maze-wall: rgba(35, 61, 58, 0.42);
   --maze-spotlight: rgba(78, 129, 204, 0.115);
   --maze-wall-width: 2.4px;
-  --maze-boundary: #6d28d9;
-  --maze-boundary-width: calc(var(--maze-wall-width) + 0.6px);
-  --maze-boundary-opacity: 0.5;
   --maze-relief: rgba(35, 61, 58, 0.15);
   --maze-explored-start: #2f8a57;
   --maze-explored-middle: #c08a1c;
@@ -67,6 +64,8 @@
   --maze-path-fill: #238656;
   --maze-active-cell-opacity: 0.24;
   --maze-path-opacity: 0.38;
+  --maze-firefly: #e08a00;
+  --maze-firefly-glow: rgba(240, 160, 20, 0.68);
   --page-max-width: 940px;
   --page-gutter: 32px;
   --page-width: min(calc(100% - 2 * var(--page-gutter)), var(--page-max-width));
@@ -121,8 +120,6 @@
   --grid-ink: rgb(224, 239, 232);
   --grid-line: color-mix(in srgb, var(--grid-ink) 10%, transparent);
   --maze-wall: rgba(224, 239, 232, 0.4);
-  --maze-boundary: #c8b05d;
-  --maze-boundary-opacity: 0.5;
   --maze-spotlight: rgba(149, 195, 255, 0.17);
   --maze-relief: rgba(3, 9, 6, 0.62);
   --maze-explored-start: #4fb87a;
@@ -136,6 +133,8 @@
   --maze-path-fill: #79dc99;
   --maze-active-cell-opacity: 0.28;
   --maze-path-opacity: 0.4;
+  --maze-firefly: #fff3b0;
+  --maze-firefly-glow: rgba(247, 214, 92, 0.68);
   --vignette-edge: rgba(0, 0, 0, 0.48);
   --vignette-center: rgba(138, 180, 150, 0.1);
   --surface-top: #293436;
@@ -305,6 +304,7 @@ body::before {
 
 .gutter-maze-drawing,
 .gutter-maze-glow,
+.gutter-maze-fireflies,
 .gutter-maze-search {
   opacity: var(--maze-round-opacity, 1);
 }
@@ -313,6 +313,13 @@ body::before {
   stroke: var(--maze-relief);
   stroke-width: 4px;
   transform: translate(3px, 5px);
+}
+
+/* Acacia limbs stand on the outer grid lines, and stay through every round. */
+.gutter-maze-limb {
+  position: absolute;
+  inset-block: 0;
+  background-repeat: repeat-y;
 }
 
 .gutter-maze-glow {
@@ -347,6 +354,30 @@ body::before {
   background: color-mix(in srgb, var(--maze-path-fill) 72%, transparent);
 }
 
+.gutter-maze-fireflies {
+  position: absolute;
+  inset: 0;
+}
+
+.gutter-maze-firefly {
+  position: absolute;
+  top: -3px;
+  left: -3px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--maze-firefly);
+  opacity: 0;
+  will-change: transform, opacity;
+}
+
+.gutter-maze-firefly::before {
+  content: "";
+  position: absolute;
+  inset: -20px;
+  background: radial-gradient(circle, var(--maze-firefly-glow), transparent 68%);
+}
+
 .gutter-maze-solution {
   fill: var(--maze-path-fill);
   stroke: none;
@@ -358,28 +389,17 @@ body::before {
   opacity: 0.55;
 }
 
-.gutter-maze-boundaries {
-  stroke: var(--maze-boundary);
-  stroke-width: var(--maze-boundary-width);
-  opacity: var(--maze-boundary-opacity);
-}
-
-.gutter-maze-boundary-retrace {
-  stroke-width: 1.6px;
-  opacity: 0.78;
-}
-
 @media (prefers-reduced-motion: no-preference) {
   .gutter-maze-course[data-outcome="win"] .gutter-maze-walls {
-    animation: maze-win-pulse 3600ms ease-in-out both;
+    animation: maze-win-pulse 3600ms ease-in-out var(--maze-result-delay, 0ms) both;
   }
 
   .gutter-maze-course[data-outcome="win"] .gutter-maze-solution {
-    animation: maze-path-pulse 3600ms ease-in-out both;
+    animation: maze-path-pulse 3600ms ease-in-out var(--maze-result-delay, 0ms) both;
   }
 
   .gutter-maze-course[data-outcome="lose"] .gutter-maze-walls {
-    animation: maze-lose-pulse 3600ms ease-in-out both;
+    animation: maze-lose-pulse 3600ms ease-in-out var(--maze-result-delay, 0ms) both;
   }
 
   #gutter-mazes-root[data-state="paused"] .gutter-maze-walls,
@@ -406,6 +426,7 @@ body::before {
 @media (prefers-reduced-motion: reduce) {
   #background-boxes-root { display: none; }
   .gutter-maze-glow,
+  .gutter-maze-fireflies,
   .gutter-maze-search { visibility: hidden; }
 }
 

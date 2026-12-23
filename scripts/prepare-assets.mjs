@@ -32,5 +32,9 @@ for (const step of [
     name: "crumple", script: "scripts/generate-paper-crumple.mjs",
     inputs: [], outputs: ["src/assets/paper-crumple"],
   },
+  {
+    name: "gutter-branches", script: "scripts/generate-gutter-branches.mjs",
+    inputs: [], outputs: ["src/assets/gutter-branches"],
+  },
 ]) await runCachedGenerator(step);
 await beginBuild();

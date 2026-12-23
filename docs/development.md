@@ -86,6 +86,19 @@ the technology-only search returns.
 See [project demo links](project-demos.md) for README anchors, video publishing,
 and the distinction between source, recorded demos, and live applications.
 
+## Gutter mazes
+
+Two A* searches race down the side gutters on wide screens, with no interaction.
+The outer edges are acacia limbs, baked with bark, knots, thorns, and shadows by
+`scripts/generate-gutter-branches.mjs` and placed by `src/gutter-branches.js`.
+When one side wins, a green run crosses its route and up to 16 fireflies lift off
+behind it, starting only from cells in view. They fade with the round. `src/firefly-flight.js` plans
+each flight once, and the browser's compositor plays it. Reduced
+motion hides them. Browser zoom changes how many cells fit, so `resizeMaze` keeps
+the shared walls and the round replays its decisions at the new size; zooming back
+restores the original walls, and closed gutters hold the round. Set `MAZE_TEST_THEME=light` or `dark` to run
+`scripts/test-gutter-maze.mjs` for one theme.
+
 ## Resume
 
 The header's resume button opens `public/Caleb_Habesh_Resume.pdf`. Build that file
@@ -123,6 +136,7 @@ To regenerate individual assets:
 - `npm run generate:collision`: rebuild the collision field from the optimized model.
 - `npm run pack:emblem`: gzip the optimized model and collision field into `src/assets/`.
 - `npm run generate:textures`: bake the procedural surface maps into WebP textures.
+- `npm run generate:branches`: bake the wooden limbs along the gutters' edges.
 - `npm run generate:relief`: bake a soft dome for each flat segment of the optimized model, so light rolls over it.
 
 Production builds run collision generation, packing, texture generation, and

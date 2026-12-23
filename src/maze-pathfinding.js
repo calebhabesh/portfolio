@@ -148,3 +148,43 @@ export function generateMaze(columns, rows, seed, startColumn, goalColumn) {
   return { columns, rows, walls, seed, start: startColumn, goal };
 }
 
+// Fit an existing maze to a new cell count, keeping the walls both sizes
+// share. Browser zoom adds or removes cells; it should not change the maze.
+export function resizeMaze(source, columns, rows) {
+  const random = seededRandom(source.seed ^ columns * 7919 ^ rows * 104729);
+  const walls = new Uint8Array(columns * rows).fill(15);
+  const groups = Int32Array.from(walls, (_, index) => index);
+  const find = index => {
+    while (groups[index] !== index) index = groups[index] = groups[groups[index]];
+    return index;
+  };
+  const kept = (x, y) => x < source.columns && y < source.rows;
+  const passages = [];
+  for (let index = 0; index < walls.length; index++) {
+    const x = index % columns, y = Math.floor(index / columns);
+    for (const direction of [DIRECTIONS[1], DIRECTIONS[2]]) {
+      const nx = x + direction.dx, ny = y + direction.dy;
+      if (nx >= columns || ny >= rows) continue;
+      const shared = kept(x, y) && kept(nx, ny);
+      const passage = { index, next: ny * columns + nx, direction, shared, order: random() };
+      if (shared && !(source.walls[y * source.columns + x] & direction.wall)) open(passage);
+      else passages.push(passage);
+    }
+  }
+  function open({ index, next, direction }) {
+    walls[index] &= ~direction.wall;
+    walls[next] &= ~direction.opposite;
+    groups[find(index)] = find(next);
+  }
+  // Connect new cells first. Open a shared wall only when trimming cut off
+  // part of the maze, so every cell remains reachable.
+  passages.sort((a, b) => a.shared - b.shared || a.order - b.order);
+  for (const passage of passages) {
+    if (find(passage.index) !== find(passage.next) || (!passage.shared && random() < 0.08)) open(passage);
+  }
+  const start = Math.min(source.start, columns - 1);
+  const goal = (rows - 1) * columns + Math.min(source.goal % source.columns, columns - 1);
+  walls[start] &= ~1;
+  walls[goal] &= ~4;
+  return { columns, rows, walls, seed: source.seed, start, goal };
+}

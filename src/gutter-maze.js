@@ -1,8 +1,9 @@
-import { CELL_STATE, createMazeSearch, generateMaze, seededRandom } from "./maze-pathfinding.js";
+import { CELL_STATE, createMazeSearch, generateMaze, resizeMaze, seededRandom } from "./maze-pathfinding.js";
+import { createLimbs, placeLimbs } from "./gutter-branches.js";
+import { planFireflyFlight } from "./firefly-flight.js";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
 const PENCIL_GRAIN_URL = new URL("./assets/pencil-grain.svg", import.meta.url).href;
-const CHALK_GRAIN_URL = new URL("./assets/chalk-grain.svg", import.meta.url).href;
 const STEP_MS = 150;
 const SEARCH_BATCH_SIZE = 6;
 const REVEAL_MS = 900;
@@ -18,6 +19,7 @@ const RUNNER_DELAY_MS = 260;
 const RUNNER_MS = 2600;
 const RUNNER_CELLS = 12;
 const EXPLORED_TINTS = 24;
+const FIREFLIES = 16;
 
 // Explored cells shift from green through gold to red as the maze descends.
 // Return exact hex values so equal rows always share one canvas color.
@@ -35,40 +37,37 @@ const ease = value => {
   return t * t * (3 - 2 * t);
 };
 
-function sketchWalls(maze, unit, side) {
-  let random = seededRandom(maze.seed ^ 0x5A17);
+function sketchWalls(maze, unit) {
+  const random = seededRandom(maze.seed ^ 0x5A17);
   const strokes = [[], []];
-  const boundaries = [[], []];
   const scale = unit / 52;
-  const line = (x1, y1, x2, y2, target = strokes) => {
+  const line = (x1, y1, x2, y2) => {
     const horizontal = y1 === y2;
-    const chalk = target === boundaries;
     const points = [];
     // A grainy pencil stroke with a few closely retraced marks.
     // Keep its endpoints fixed so adjoining walls meet on the page grid.
     for (let point = 0; point <= 8; point++) {
       const t = point / 8;
-      const drift = point === 0 || point === 8 ? 0 : (random() - 0.5) * (chalk ? 1.2 : 1.7) * scale;
+      const drift = point === 0 || point === 8 ? 0 : (random() - 0.5) * 1.7 * scale;
       const x = x1 + (x2 - x1) * t + (horizontal ? 0 : drift);
       const y = y1 + (y2 - y1) * t + (horizontal ? drift : 0);
       points.push(`${point ? "L" : "M"}${x.toFixed(2)} ${y.toFixed(2)}`);
     }
-    target[0].push(points.join(""));
-    // Pencil retraces stay within the stroke. Chalk overlaps the edge in
-    // longer, uneven passes, like the layered marks on the corner crosses.
-    if (random() < (chalk ? 0.85 : 0.65)) {
-      const start = chalk ? 0.06 + random() * 0.14 : 0.1 + random() * 0.18;
-      const end = chalk ? 0.75 + random() * 0.23 : 0.65 + random() * 0.25;
-      const offset = (random() < 0.5 ? -1 : 1) * (chalk ? 0.85 + random() * 0.3 : 0.35) * scale;
+    strokes[0].push(points.join(""));
+    // Retraces stay within the stroke.
+    if (random() < 0.65) {
+      const start = 0.1 + random() * 0.18;
+      const end = 0.65 + random() * 0.25;
+      const offset = (random() < 0.5 ? -1 : 1) * 0.35 * scale;
       const retrace = [];
       for (let point = 0; point <= 5; point++) {
         const t = start + (end - start) * point / 5;
-        const drift = offset + (random() - 0.5) * (chalk ? 0.65 : 0.9) * scale;
+        const drift = offset + (random() - 0.5) * 0.9 * scale;
         const x = x1 + (x2 - x1) * t + (horizontal ? 0 : drift);
         const y = y1 + (y2 - y1) * t + (horizontal ? drift : 0);
         retrace.push(`${point ? "L" : "M"}${x.toFixed(2)} ${y.toFixed(2)}`);
       }
-      target[1].push(retrace.join(""));
+      strokes[1].push(retrace.join(""));
     }
   };
   for (let row = 0; row < maze.rows; row++) {
@@ -77,19 +76,12 @@ function sketchWalls(maze, unit, side) {
       const x = column * unit, y = row * unit;
       // Draw shared walls once, with their junctions on the page lattice.
       if (walls & 1) line(x, y, x + unit, y);
-      // Sketch the outer edges separately in the boundary color.
+      // Wooden limbs stand in for the outer edges.
       if (column > 0 && walls & 8) line(x, y, x, y + unit);
       if (row === maze.rows - 1 && walls & 4) line(x, y + unit, x + unit, y + unit);
     }
   }
-  // Boundary marks stay identical when the maze seed changes each round.
-  random = seededRandom(side === "left" ? 0xC4A1 : 0xC4A2);
-  for (let row = 0; row < maze.rows; row++) {
-    const y = row * unit;
-    line(0, y, 0, y + unit, boundaries);
-    line(maze.columns * unit, y, maze.columns * unit, y + unit, boundaries);
-  }
-  return { walls: strokes.map(paths => paths.join("")), boundaries: boundaries.map(paths => paths.join("")) };
+  return strokes.map(paths => paths.join(""));
 }
 
 function solutionCells(maze, path, unit) {
@@ -111,11 +103,10 @@ function sizeCourse(course, left, geometry) {
   element.style.setProperty("--maze-width", `${width}px`);
   svg.setAttribute("viewBox", `0 0 ${width} ${drawingHeight}`);
   svg.style.height = `${drawingHeight}px`;
-  const sketch = sketchWalls(maze, unit, element.dataset.side);
-  sketch.walls.forEach((stroke, index) => course.strokes[index].setAttribute("d", stroke));
-  sketch.boundaries.forEach((stroke, index) => course.boundaries.children[index].setAttribute("d", stroke));
+  sketchWalls(maze, unit).forEach((stroke, index) => course.strokes[index].setAttribute("d", stroke));
+  placeLimbs(course.limbs, width, unit);
   for (const target of svg.querySelectorAll("mask, mask rect")) {
-    // Let the textured boundary straddle the grid line without clipping.
+    // Leave room for strokes that end on the outer edges.
     target.setAttribute("x", "-4");
     target.setAttribute("width", String(width + 8));
     target.setAttribute("height", String(drawingHeight));
@@ -179,22 +170,9 @@ function createCourse(maze, side, left, geometry) {
   const texture = document.createElementNS(SVG_NS, "rect");
   texture.setAttribute("fill", `url(#${pattern.id})`);
   mask.append(texture);
-  const chalkPattern = pattern.cloneNode(true);
-  chalkPattern.id = `${grainId}-chalk-tile`;
-  chalkPattern.firstChild.setAttribute("href", CHALK_GRAIN_URL);
-  const chalkMask = mask.cloneNode(true);
-  chalkMask.id = `${grainId}-chalk`;
-  chalkMask.firstChild.setAttribute("fill", `url(#${chalkPattern.id})`);
-  definitions.append(pattern, mask, chalkPattern, chalkMask);
+  definitions.append(pattern, mask);
   svg.append(definitions);
-  const boundaries = document.createElementNS(SVG_NS, "g");
-  boundaries.classList.add("gutter-maze-boundaries");
-  boundaries.setAttribute("mask", `url(#${chalkMask.id})`);
-  const boundary = document.createElementNS(SVG_NS, "path");
-  const boundaryRetrace = document.createElementNS(SVG_NS, "path");
-  boundaryRetrace.classList.add("gutter-maze-boundary-retrace");
-  boundaries.append(boundary, boundaryRetrace);
-  svg.append(boundaries);
+  const limbs = createLimbs(side);
   const canvas = document.createElement("canvas");
   canvas.className = "gutter-maze-search";
   const context = canvas.getContext("2d");
@@ -210,8 +188,11 @@ function createCourse(maze, side, left, geometry) {
     return cell;
   });
   glow.append(lantern, ...runner);
-  element.append(glow, svg, canvas);
-  const course = { element, maze, search: createMazeSearch(maze), context, solution, strokes: [wall, retrace], boundaries, lantern, runner,
+  // Fireflies rise in front of the walls and the lit route.
+  const swarm = document.createElement("div");
+  swarm.className = "gutter-maze-fireflies";
+  element.append(glow, svg, canvas, ...limbs, swarm);
+  const course = { element, maze, search: createMazeSearch(maze), context, solution, strokes: [wall, retrace], limbs, lantern, runner, swarm, fireflies: [],
     displayedStates: new Uint8Array(maze.walls.length), previousStates: new Uint8Array(maze.walls.length),
     activeCell: -1, previousActiveCell: -1 };
   sizeCourse(course, left, geometry);
@@ -230,6 +211,9 @@ export function initGutterMazes() {
   let geometry, courses = [], frame, measureFrame;
   let elapsed = 0, previousTime, paintedAt = -Infinity, revealedAt = ENTRY_MS, round = 0, resolvedAt;
   let activeUpdatedAt = ENTRY_MS;
+  // One round keeps its progress and every size it has been drawn at, so
+  // zooming in and back out returns to the same walls and search.
+  let decisions = 0, nextStepAt = ENTRY_MS + STEP_MS, layouts = [], stashed;
   let colors, activeCellOpacity, frontierOpacity, exploredOpacity, searchPaintPending = true;
   let disposed = false;
   const seed = new Uint32Array(1);
@@ -240,6 +224,9 @@ export function initGutterMazes() {
     cancelAnimationFrame(frame);
     frame = undefined;
     previousTime = undefined;
+    for (const { fireflies } of courses) for (const { flight } of fireflies) {
+      if (flight.playState === "running") flight.pause();
+    }
   };
   const updateColors = () => {
     const style = getComputedStyle(root);
@@ -258,9 +245,12 @@ export function initGutterMazes() {
       const maze = generateMaze(geometry.columns, geometry.rows, Math.floor(random() * 4294967296), start, goal);
       return createCourse(maze, side, index ? geometry.right : geometry.left, geometry);
     });
+    layouts = [courses.map(course => course.maze)];
     container.replaceChildren(...courses.map(course => course.element));
     container.dataset.round = String(++round);
     elapsed = 0;
+    decisions = 0;
+    nextStepAt = ENTRY_MS + STEP_MS;
     resolvedAt = undefined;
     paintedAt = -Infinity;
     revealedAt = ENTRY_MS;
@@ -305,23 +295,104 @@ export function initGutterMazes() {
     if (fadeOut > 0 && age < fadeOut) return { cell: course.previousActiveCell, opacity: 1 - ease(age / fadeOut) };
     return { cell: course.activeCell, opacity: ease((age - fadeOut) / ACTIVE_FADE_IN_MS) };
   };
+  const releaseFireflies = course => {
+    const { search, maze, swarm } = course;
+    const { unit } = geometry;
+    // The route spans the whole page. Spend the few lights on the part in view.
+    const visible = search.path.map((cell, index) => ({ cell, index })).filter(({ cell }) => {
+      const y = Math.floor(cell / maze.columns) * unit;
+      return y >= scrollY && y + unit <= scrollY + innerHeight;
+    });
+    if (!visible.length) return;
+    const random = seededRandom(maze.seed ^ 0xF1F7);
+    const count = Math.min(FIREFLIES, visible.length);
+    course.fireflies = Array.from({ length: count }, (_, index) => {
+      const spot = visible[Math.floor((index + random()) / count * visible.length)];
+      const element = document.createElement("div");
+      element.className = "gutter-maze-firefly";
+      const x = spot.cell % maze.columns + 0.25 + random() * 0.5;
+      const y = Math.floor(spot.cell / maze.columns) + 0.3 + random() * 0.4;
+      // Each light lifts off just after the winning run crosses its cell.
+      const delay = RUNNER_DELAY_MS + RUNNER_MS * spot.index / (search.path.length + RUNNER_CELLS) + random() * 420;
+      const duration = PULSE_MS + EXIT_MS - delay;
+      // The compositor plays the planned flight, so it stays smooth while
+      // the emblem and the page keep the main thread busy.
+      const flight = element.animate(planFireflyFlight(random, duration).map(sample => ({
+        offset: sample.offset, opacity: sample.opacity,
+        transform: `translate3d(${((x + sample.x) * unit).toFixed(2)}px, ${((y + sample.y) * unit).toFixed(2)}px, 0) scale(${sample.scale.toFixed(3)})`,
+      })), { delay, duration, fill: "both" });
+      flight.currentTime = elapsed - resolvedAt;
+      return { element, flight };
+    });
+    swarm.replaceChildren(...course.fireflies.map(({ element }) => element));
+  };
+  const resumeFireflies = () => {
+    for (const { fireflies } of courses) for (const { flight } of fireflies) {
+      if (flight.playState !== "paused") continue;
+      flight.currentTime = elapsed - resolvedAt;
+      flight.play();
+    }
+  };
+  const showOutcome = (course, won) => {
+    const { element, search, solution, maze } = course;
+    if (won) {
+      // Fill the winning cells, preserving the same one-pixel grid inset
+      // as the search squares. Only the genuine optimal path is revealed.
+      solution.setAttribute("d", solutionCells(maze, search.path, geometry.unit));
+      element.dataset.pathLength = String(search.path.length);
+      releaseFireflies(course);
+    }
+    element.dataset.outcome = won ? "win" : "lose";
+  };
   const resolve = () => {
     if (!courses.some(course => course.search.status === "found")) return;
     for (const course of courses) course.finalHighlight = activeHighlight(course);
     resolvedAt = elapsed;
     revealSearches();
-    for (const { element, search, solution, maze } of courses) {
-      const won = search.status === "found";
-      if (won) {
-        const { unit } = geometry;
-        // Fill the winning cells, preserving the same one-pixel grid inset
-        // as the search squares. Only the genuine optimal path is revealed.
-        solution.setAttribute("d", solutionCells(maze, search.path, unit));
-        element.dataset.pathLength = String(search.path.length);
-      }
-      // Simultaneous finishes give both courses the green flash.
-      element.dataset.outcome = won ? "win" : "lose";
+    // Simultaneous finishes give both courses the green flash.
+    for (const course of courses) showOutcome(course, course.search.status === "found");
+  };
+  const resizeRound = () => {
+    // Zoom changes how many cells fit. Carry the round over: keep the shared
+    // walls and replay the same number of decisions instead of starting again.
+    const { columns, rows } = geometry;
+    const previous = courses;
+    const overlap = ([maze]) => Math.min(maze.columns, columns) * Math.min(maze.rows, rows);
+    let mazes = layouts.find(([maze]) => maze.columns === columns && maze.rows === rows);
+    if (!mazes) {
+      const closest = layouts.reduce((best, layout) => overlap(layout) > overlap(best) ? layout : best);
+      mazes = closest.map(maze => resizeMaze(maze, columns, rows));
+      layouts.push(mazes);
     }
+    const totals = mazes.map(maze => {
+      const search = createMazeSearch(maze);
+      while (search.status === "searching") search.step();
+      return search.expanded;
+    });
+    courses = mazes.map((maze, index) => {
+      const course = createCourse(maze, index ? "right" : "left", index ? geometry.right : geometry.left, geometry);
+      const { search, element } = course;
+      const won = previous[index].element.dataset.outcome === "win";
+      // A smaller maze may need fewer decisions than were already made. Leave
+      // a short stretch to finish on screen, and never change a known winner.
+      const limit = resolvedAt === undefined ? Math.max(0, Math.min(...totals) - 2 * SEARCH_BATCH_SIZE)
+        : won ? totals[index] : totals[index] - 1;
+      const replay = resolvedAt !== undefined && won ? limit : Math.min(decisions, limit);
+      while (search.expanded < replay) search.step();
+      Object.assign(element.dataset, { expanded: String(search.expanded), frontier: String(search.frontierCount) });
+      course.displayedStates = search.states.slice();
+      course.previousStates = search.states.slice();
+      course.activeCell = search.current;
+      if (resolvedAt !== undefined) {
+        course.finalHighlight = { cell: -1, opacity: 0 };
+        // Rejoin the result flash where it was, rather than replaying it.
+        element.style.setProperty("--maze-result-delay", `${resolvedAt - elapsed}ms`);
+        showOutcome(course, won);
+      }
+      return course;
+    });
+    container.replaceChildren(...courses.map(course => course.element));
+    searchPaintPending = true;
   };
   const placeCell = (element, cell, maze, opacity) => {
     element.style.opacity = String(cell < 0 ? 0 : opacity);
@@ -390,12 +461,14 @@ export function initGutterMazes() {
     // Suspended tabs and galleries resume from the same search decision.
     if (previousTime !== undefined) elapsed += Math.min(now - previousTime, 100);
     previousTime = now;
-    if (resolvedAt === undefined && elapsed >= ENTRY_MS + (courses[0].search.expanded / SEARCH_BATCH_SIZE + 1) * STEP_MS) {
+    if (resolvedAt === undefined && elapsed >= nextStepAt) {
+      nextStepAt += STEP_MS;
       // More decisions per beat bring back the winning path sooner. Keep
       // the 900ms visual cadence and check both sides after every decision
       // so batching cannot skip the true winner or create a false tie.
       for (let step = 0; step < SEARCH_BATCH_SIZE && resolvedAt === undefined; step++) {
         for (const course of courses) advance(course);
+        decisions++;
         resolve();
       }
     }
@@ -439,6 +512,7 @@ export function initGutterMazes() {
       return;
     }
     container.dataset.state = phase();
+    resumeFireflies();
     paintedAt = -Infinity;
     searchPaintPending = true;
     frame ??= requestAnimationFrame(tick);
@@ -460,6 +534,8 @@ export function initGutterMazes() {
     // A full cell separates each course from the screen edge and content.
     if (width <= 768 || columns < 3 || innerHeight < unit * 3) {
       stop();
+      // Zooming in can close the gutters. Hold the round until they reopen.
+      if (courses.length) stashed = { courses, geometry };
       courses = [];
       geometry = undefined;
       container.replaceChildren();
@@ -469,6 +545,11 @@ export function initGutterMazes() {
     const rows = Math.ceil(height / unit);
     const next = { unit, width, height, columns, rows, ratio: Math.min(devicePixelRatio || 1, 2), drawingHeight: rows * unit,
       left: unit, right: width - (columns + 1) * unit };
+    if (stashed && decisions > 0) {
+      ({ courses, geometry } = stashed);
+      container.replaceChildren(...courses.map(course => course.element));
+    }
+    stashed = undefined;
     if (!geometry || Object.keys(next).some(key => Math.abs(next[key] - geometry[key]) > 0.05)) {
       const sameMazeSize = geometry && columns === geometry.columns && rows === geometry.rows;
       const alreadyVisible = courses.length > 0;
@@ -477,9 +558,13 @@ export function initGutterMazes() {
         // Browser zoom changes CSS pixels and canvas density. Resize the
         // drawing in place, preserving the searches and their animation clock.
         courses.forEach((course, index) => sizeCourse(course, index ? geometry.right : geometry.left, geometry));
+        // Flights are planned in pixels, so replan any in progress.
+        for (const course of courses) if (course.fireflies.length) releaseFireflies(course);
+      } else if (alreadyVisible && decisions > 0) {
+        resizeRound();
       } else {
         newRound();
-        // A different cell count needs new mazes, but resizing a visible
+        // Nothing has been searched yet, but resizing a visible
         // illustration must not restart its entrance fade on every event.
         if (alreadyVisible) elapsed = ENTRY_MS;
         container.style.setProperty("--maze-round-opacity", alreadyVisible || reducedMotion.matches ? "1" : "0");

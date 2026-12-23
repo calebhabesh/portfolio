@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { DIRECTIONS, CELL_STATE, generateMaze, createMazeSearch, findMazePath } from "../src/maze-pathfinding.js";
+import { DIRECTIONS, CELL_STATE, generateMaze, createMazeSearch, findMazePath, resizeMaze } from "../src/maze-pathfinding.js";
 
 // An independent breadth-first search is the oracle for shortest routes.
 function shortestDistance(maze) {
@@ -64,6 +64,36 @@ for (const [columns, rows] of [[3, 20], [8, 23], [12, 30], [24, 42]]) {
   }
 }
 
+// Zoom changes the cell count: shared walls stay, and every cell stays reachable.
+for (let seed = 1; seed <= 300; seed++) {
+  const source = generateMaze(8, 92, seed, seed % 8, (seed * 3) % 8);
+  for (const [columns, rows] of [[10, 89], [6, 89], [4, 89], [12, 95], [8, 90]]) {
+    const maze = resizeMaze(source, columns, rows);
+    assert.deepEqual(resizeMaze(source, columns, rows), maze, "Resizing must be repeatable.");
+    checkPath(maze, findMazePath(maze));
+    const seen = new Set([0]);
+    let opened = 0, shared = 0;
+    for (const index of seen) {
+      const x = index % columns, y = Math.floor(index / columns);
+      for (const { dx, dy, wall, opposite } of DIRECTIONS) {
+        const nx = x + dx, ny = y + dy;
+        if (nx < 0 || nx >= columns || ny < 0 || ny >= rows) continue;
+        const next = ny * columns + nx, closed = maze.walls[index] & wall;
+        assert.equal(Boolean(closed), Boolean(maze.walls[next] & opposite), "Neighbors must agree on their wall.");
+        if (!closed) seen.add(next);
+        if (x < 8 && nx < 8 && y < 92 && ny < 92) {
+          const before = source.walls[y * 8 + x] & wall;
+          assert.ok(before || !closed, "Resizing must never close a shared passage.");
+          shared++;
+          if (before && !closed) opened++;
+        }
+      }
+    }
+    assert.equal(seen.size, maze.walls.length, "Every cell must stay reachable.");
+    assert.ok(opened / shared < 0.12, `Shared walls must stay in place (${opened} of ${shared} opened).`);
+  }
+}
+
 // The east branch initially looks closer to the goal, but ends at a wall.
 // A* must leave that explored branch visible and return to its queued option.
 const detour = { columns: 4, rows: 4, walls: new Uint8Array(16).fill(15), start: 0, goal: 15 };
@@ -91,4 +121,4 @@ assert.deepEqual(findMazePath({ columns: 2, rows: 2, walls: new Uint8Array(4).fi
 const trivial = createMazeSearch({ columns: 1, rows: 1, walls: new Uint8Array([15]), start: 0, goal: 0 });
 trivial.step();
 assert.deepEqual(trivial.path, [0]);
-console.log("A* passed against BFS across 2,000 mazes: one real expansion per step, lowest-cost selection, accurate queues, shortest routes, and persistent dead-end exploration.");
+console.log("A* passed against BFS across 2,000 mazes: one real expansion per step, lowest-cost selection, accurate queues, shortest routes, stable resizing, and persistent dead-end exploration.");

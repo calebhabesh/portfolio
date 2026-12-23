@@ -18,6 +18,22 @@ const server = spawn(process.execPath, ["./node_modules/vite/bin/vite.js", "prev
   cwd: new URL("../", import.meta.url), stdio: "ignore",
 });
 let browser;
+// Set MAZE_TEST_THEME to check one theme, for example to run both at once.
+const themes = process.env.MAZE_TEST_THEME ? [process.env.MAZE_TEST_THEME] : ["light", "dark"];
+// Flights run on the browser's animation timeline, outside the virtual clock.
+// Seek them to a moment after the win, read them, and let them carry on.
+const readFireflies = (page, time) => page.locator(".gutter-maze-course").evaluateAll((courses, time) => courses.map(course =>
+  [...course.querySelectorAll(".gutter-maze-firefly")].map(light => {
+    const [flight] = light.getAnimations();
+    const { currentTime } = flight;
+    flight.currentTime = time;
+    const style = getComputedStyle(light), { e: x, f: y } = new DOMMatrixReadOnly(style.transform);
+    const opacity = Number(style.opacity);
+    flight.currentTime = currentTime;
+    return { x, y, opacity };
+  })), time);
+const fireflyStates = page => page.locator(".gutter-maze-firefly").evaluateAll(lights =>
+  lights.map(light => light.getAnimations()[0]?.playState));
 const near = (actual, expected, label) => assert.ok(Math.abs(actual - expected) < 0.15,
   `${label}: ${actual} vs ${expected}`);
 const paintCount = page => page.evaluate(() => window.mazeProbe.paints);
@@ -26,26 +42,88 @@ const exploredCells = page => page.evaluate(() => Object.fromEntries(Object.entr
 
 async function checkRoundFade(page) {
   const layers = await page.locator(".gutter-maze-course").evaluateAll(courses => courses.map(course => {
-    const boundary = course.querySelector(".gutter-maze-boundaries");
-    let boundaryOpacity = 1;
-    for (let element = boundary; element; element = element.parentElement) {
-      boundaryOpacity *= Number(getComputedStyle(element).opacity);
-    }
     return {
-      boundaryOpacity,
+      limbOpacities: [...course.querySelectorAll(".gutter-maze-limb")].map(limb => {
+        let opacity = 1;
+        for (let element = limb; element; element = element.parentElement) opacity *= Number(getComputedStyle(element).opacity);
+        return opacity;
+      }),
       drawingOpacity: Number(getComputedStyle(course.querySelector(".gutter-maze-drawing")).opacity),
       glowOpacity: Number(getComputedStyle(course.querySelector(".gutter-maze-glow")).opacity),
       searchOpacity: Number(getComputedStyle(course.querySelector(".gutter-maze-search")).opacity),
+      fireflyOpacity: Number(getComputedStyle(course.querySelector(".gutter-maze-fireflies")).opacity),
       lightOpacity: Number(getComputedStyle(course, "::before").opacity),
     };
   }));
   for (const layer of layers) {
-    assert.equal(layer.boundaryOpacity, 0.5, "Chalk boundaries must stay visible through round fades");
+    assert.deepEqual(layer.limbOpacities, [1, 1], "The outer limbs must stay visible through round fades");
     assert.ok(layer.drawingOpacity > 0 && layer.drawingOpacity < 1, "The maze must keep its round fade.");
     assert.equal(layer.searchOpacity, layer.drawingOpacity, "Search cells must fade with the maze");
     assert.equal(layer.glowOpacity, layer.drawingOpacity, "The lantern and winning run must fade with the maze");
+    assert.equal(layer.fireflyOpacity, layer.drawingOpacity, "Fireflies must fade with the maze");
     assert.equal(layer.lightOpacity, layer.drawingOpacity, "The gutter light must fade with the maze");
   }
+}
+
+// Browser zoom changes the CSS viewport, and with it the number of cells.
+async function checkZoom(browser, theme) {
+  const page = await browser.newPage({ viewport: { width: 1920, height: 1000 }, colorScheme: theme });
+  const errors = [];
+  page.on("pageerror", error => errors.push(error.message));
+  await page.route("**/emblem-scene-*.js", route => route.abort());
+  await page.goto(baseUrl, { waitUntil: "networkidle" });
+  await page.locator('#projects-root[data-interactive="true"]').waitFor();
+  const read = () => page.evaluate(() => {
+    const root = document.querySelector("#gutter-mazes-root");
+    return { round: root.dataset.round, state: root.dataset.state, opacity: Number(root.style.getPropertyValue("--maze-round-opacity")),
+      courses: [...root.children].map(course => ({ ...course.dataset, expanded: Number(course.dataset.expanded),
+        walls: course.querySelector("path").getAttribute("d"), fireflies: course.querySelectorAll(".gutter-maze-firefly").length })) };
+  });
+  const zoom = async level => {
+    await page.setViewportSize({ width: Math.round(1920 / level), height: Math.round(1000 / level) });
+    await page.waitForTimeout(250);
+    return read();
+  };
+  // The footer rests 8px low until its entrance plays; settle it before measuring.
+  await page.evaluate(() => window.scrollTo({ top: document.documentElement.scrollHeight, behavior: "instant" }));
+  await page.locator('.site-footer:not([data-content-reveal="pending"])').waitFor();
+  await page.waitForFunction(() => document.documentElement.scrollHeight - document.body.getBoundingClientRect().height <= 1);
+  await page.evaluate(() => window.scrollTo({ top: 0, behavior: "instant" }));
+  await page.waitForFunction(() => Number(document.querySelector(".gutter-maze-course")?.dataset.expanded) >= 60);
+  const original = await read();
+  let progress = original.courses[0].expanded;
+  const sizes = new Set();
+  for (const level of [0.9, 1.1, 1.25, 1]) {
+    const now = await zoom(level);
+    sizes.add(now.courses[0].columns);
+    assert.equal(now.round, original.round, `Zooming to ${level * 100}% must continue the same round.`);
+    assert.equal(now.state, "searching");
+    assert.equal(now.opacity, 1, "Zooming must not replay the entrance fade.");
+    assert.deepEqual(now.courses.map(course => course.seed), original.courses.map(course => course.seed));
+    assert.ok(now.courses[0].expanded >= progress, "Zooming must keep the search's progress.");
+    progress = now.courses[0].expanded;
+    await checkGeometry(page, true);
+  }
+  assert.ok(sizes.size >= 4, "The zoom levels must cover different cell counts.");
+  const restored = await read();
+  assert.deepEqual(restored.courses.map(course => course.walls), original.courses.map(course => course.walls), "Zooming back must restore the same walls.");
+  // 200% closes the gutters entirely; the round waits for them.
+  assert.equal((await zoom(2)).state, "hidden");
+  await page.waitForTimeout(600);
+  const reopened = await zoom(1);
+  assert.equal(reopened.round, original.round, "Reopened gutters must resume the held round.");
+  assert.ok(reopened.courses[0].expanded >= progress && reopened.courses[0].expanded <= progress + 60, "A hidden maze must hold its progress.");
+  assert.deepEqual(reopened.courses.map(course => course.walls), original.courses.map(course => course.walls));
+  await page.waitForFunction(() => document.querySelector('.gutter-maze-course[data-outcome="win"]'), null, { timeout: 30000 });
+  await page.waitForTimeout(500);
+  const outcome = (await read()).courses.map(course => course.outcome);
+  const resized = await zoom(0.9);
+  assert.equal(resized.round, original.round);
+  assert.deepEqual(resized.courses.map(course => course.outcome), outcome, "Zooming must not change the winner.");
+  assert.ok(resized.courses.every(course => (course.fireflies > 0) === (course.outcome === "win")), "The winner keeps its fireflies through a zoom.");
+  await page.waitForFunction(round => document.querySelector("#gutter-mazes-root").dataset.round !== round, original.round, { timeout: 8000 });
+  assert.deepEqual(errors, []);
+  await page.close();
 }
 
 async function checkGeometry(page, visible) {
@@ -70,7 +148,7 @@ async function checkGeometry(page, visible) {
           return { x: screen.x, y: screen.y };
         });
       }),
-      drawings: [...document.querySelectorAll(".gutter-maze-walls, .gutter-maze-search")].map(element => {
+      drawings: [...document.querySelectorAll(".gutter-maze-walls, .gutter-maze-search, .gutter-maze-limb")].map(element => {
         const bounds = element.getBoundingClientRect();
         return { top: bounds.top, bottom: bounds.bottom };
       }),
@@ -110,7 +188,7 @@ try {
     await new Promise(resolve => setTimeout(resolve, 100));
   }
   browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH || undefined, args: ["--no-sandbox", "--disable-dev-shm-usage"] });
-  for (const theme of ["light", "dark"]) {
+  for (const theme of themes) {
     const page = await browser.newPage({ viewport: { width: 2048, height: 1167 }, colorScheme: theme,
       reducedMotion: "reduce", deviceScaleFactor: theme === "dark" ? 2 : 1 });
     const errors = [];
@@ -497,6 +575,17 @@ try {
         "The run must stay on the genuine optimal path.");
     }
     await page.clock.runFor(2200);
+    const settlingFireflies = await readFireflies(page, 1200), fireflies = await readFireflies(page, 3300);
+    for (const [index, lights] of fireflies.entries()) {
+      if (expected[index].search.expanded !== firstFinish) { assert.equal(lights.length, 0, "Fireflies only rise from the winning route."); continue; }
+      const lit = lights.filter(light => light.opacity > 0);
+      assert.ok(lit.length >= 4 && lights.length <= 16, "A few fireflies must rise from the winning route.");
+      // Lights from the first row may drift past the top of the page.
+      assert.ok(lights.every(light => light.y > -2.5 * unit && light.y < 1167), "Fireflies must rise in the visible part of the page.");
+      const climbs = lights.map((light, at) => settlingFireflies[index][at].y - light.y);
+      assert.ok(climbs.reduce((total, climb) => total + climb, 0) / climbs.length > unit * 0.15, "Fireflies must drift upward overall.");
+      assert.ok(climbs.every(climb => climb < unit * 2.5), "Fireflies must drift slowly.");
+    }
     assert.equal(await root.getAttribute("data-state"), "celebrating", "Keep the result on screen for the longer hold.");
     assert.equal(await root.getAttribute("data-round"), round);
     // CSS animations run in real time while the page clock is virtual, so a slow
@@ -512,8 +601,8 @@ try {
     assert.deepEqual(await page.locator(".gutter-maze-course").evaluateAll(courses => courses.map(course => course.dataset.expanded)), frozenProgress,
       "The searches must stay frozen throughout the longer result hold.");
     // Pause during the flash as well as during search.
-    const boundaryMarks = await page.locator(".gutter-maze-boundaries").evaluateAll(groups =>
-      groups.map(group => [...group.children].map(path => path.getAttribute("d"))));
+    const limbStyles = await page.locator(".gutter-maze-limb").evaluateAll(limbs => limbs.map(limb => limb.style.cssText));
+    assert.equal(limbStyles.length, 4);
     await page.evaluate(() => {
       Object.defineProperty(document, "hidden", { configurable: true, value: true });
       document.dispatchEvent(new Event("visibilitychange"));
@@ -521,6 +610,7 @@ try {
     assert.ok(await page.locator('.gutter-maze-course[data-outcome="win"] .gutter-maze-solution').evaluateAll(paths =>
       paths.every(path => getComputedStyle(path).animationPlayState === "paused")), "The optimal-path flash pauses with the tab.");
     await page.clock.runFor(1000);
+    assert.ok((await fireflyStates(page)).every(state => state !== "running"), "Fireflies must hold still while the tab is hidden.");
     assert.equal(await root.getAttribute("data-round"), round);
     await page.evaluate(() => { delete document.hidden; document.dispatchEvent(new Event("visibilitychange")); });
     await page.clock.runFor(1200);
@@ -530,9 +620,8 @@ try {
     assert.ok(Number(await root.getAttribute("data-round")) > Number(round), "The result flash must lead to a fresh pair.");
     assert.equal(await root.getAttribute("data-state"), "entering");
     await checkRoundFade(page);
-    assert.deepEqual(await page.locator(".gutter-maze-boundaries").evaluateAll(groups =>
-      groups.map(group => [...group.children].map(path => path.getAttribute("d")))), boundaryMarks,
-      "The chalk boundary marks must stay identical between rounds.");
+    assert.deepEqual(await page.locator(".gutter-maze-limb").evaluateAll(limbs => limbs.map(limb => limb.style.cssText)), limbStyles,
+      "The outer limbs must stay identical between rounds.");
     const reset = await page.evaluate(round => window.mazeProbe.rounds.find(event => Number(event.round) === Number(round) + 1), round);
     assert.ok(reset.at - result.at >= 5250 && reset.at - result.at < 5420,
       "Start the next round after the paused interval, pulse, and exit fade, with no extra quiet hold.");
@@ -549,6 +638,8 @@ try {
       motion: matchMedia("(prefers-reduced-motion: reduce)").matches,
       hidden: document.hidden, overflow: document.documentElement.style.overflow,
     }))));
+    assert.ok(await page.locator(".gutter-maze-fireflies").evaluateAll(swarms =>
+      swarms.every(swarm => getComputedStyle(swarm).visibility === "hidden")), "Reduced motion must hide the fireflies.");
     const reducedCount = await paintCount(page);
     await page.clock.runFor(2000);
     assert.equal(await paintCount(page), reducedCount, "Changing to reduced motion must stop the loop immediately.");
@@ -604,7 +695,8 @@ try {
       "Opening and closing details must keep every maze wall fixed.");
     await page.close();
   }
-  console.log("Gutter mazes passed: document-aligned walls and tiles through the page bottom, stable Notes dialogs, colored search fades, A* races, gallery/tab pauses, and reduced motion in both themes.");
+  for (const theme of themes) await checkZoom(browser, theme);
+  console.log(`Gutter mazes passed: document-aligned walls and tiles through the page bottom, stable Notes dialogs, colored search fades, A* races, winning fireflies, gallery/tab pauses, zoom, and reduced motion (${themes.join(", ")}).`);
 } finally {
   await browser?.close();
   server.kill("SIGTERM");
