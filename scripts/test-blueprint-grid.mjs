@@ -107,10 +107,10 @@ async function checkGrid(page) {
   near(geometry.header.x, geometry.shell.x, "Header must share the project frames' left edge");
   near(geometry.header.x + geometry.header.width, edge, "Header must share the project frames' right edge");
   near(geometry.brand.x, geometry.shell.x, "Brand must start on the left guide");
-  near(geometry.logo.x, geometry.shell.x, "Logo must start on the left guide");
+  const viewportWidth = page.viewportSize().width;
+  near(geometry.logo.x, geometry.shell.x + (unit - 20) / 2, "Logo must mirror the theme icon's inset from the right guide");
   near(geometry.brand.y + geometry.brand.height / 2, unit / 2, "Brand must be centered in grid row zero");
   assert.equal(geometry.headerControls.length, 5, "Header must contain the resume, three contact links and the theme toggle");
-  const viewportWidth = page.viewportSize().width;
   assert.equal(geometry.brandNameShown, viewportWidth > 468, "The header name must give way to the lion alone on phones");
   const controlRow = 0;
   for (const control of geometry.headerControls) {

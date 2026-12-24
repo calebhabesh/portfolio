@@ -5,6 +5,8 @@ import { MeshoptDecoder } from "three/addons/libs/meshopt_decoder.module.js";
 import { createGrassField } from "./grass-field.js";
 import { parseCollisionField } from "./collision-field.js";
 import { createGrassBrush } from "./grass-brush.js";
+import { coast, followGrip, moveGrip, spinAfter } from "./emblem-motion.js";
+import { aimFrom, createGaze, isBalanced, isNear } from "./emblem-gaze.js";
 import { atTorontoHour } from "./daylight.js";
 import { createEmblemLighting } from "./emblem-lighting.js";
 import {
@@ -36,13 +38,6 @@ const FLOOR_CLEARANCE = 0.035;
 const Y_AXIS = new THREE.Vector3(0, 1, 0);
 const X_AXIS = new THREE.Vector3(1, 0, 0);
 const DRAG_SENSITIVITY = 0.52;
-const MAX_DRAG_ANGULAR_SPEED = 4.8;
-const MAX_RELEASE_SPEED = 1.35;
-const MAX_RETURN_ANGULAR_SPEED = 1.85;
-const SWIVEL_DRIVE_STRENGTH = 2.4;
-const RETURN_SPRING_STRENGTH = 16.0;
-const RETURN_DAMPING = 2.6;
-const MAX_RETURN_ACCELERATION = 16.0;
 const AMBIENT_ANGULAR_VELOCITY = new THREE.Vector3(0, 0.4, 0);
 const CRUISE_ANGULAR_SPEED = AMBIENT_ANGULAR_VELOCITY.length();
 
@@ -161,6 +156,7 @@ export async function initEmblemScene(stage, assets) {
     relicNormal: null,
     relicRoughness: null,
     albedoCache: {},
+    crackLight: lighting.crackLight,
   };
   const studioEnv = createStudioEnvironment(renderer);
   scene.environment = studioEnv;
@@ -188,10 +184,10 @@ export async function initEmblemScene(stage, assets) {
       texture.wrapS = texture.wrapT = THREE.ClampToEdgeWrapping;
       texture.anisotropy = 4;
       textures[name === "relief-front" ? "reliefFront" : "reliefBack"] = texture;
-    } else if (name === "engraving") {
+    } else if (name === "engraving" || name === "cracks") {
       texture.wrapS = texture.wrapT = THREE.ClampToEdgeWrapping;
       texture.anisotropy = 8;
-      textures.engraving = texture;
+      textures[name] = texture;
     } else if (name === "normal") textures.relicNormal = texture;
     else if (name === "roughness") textures.relicRoughness = texture;
     else {
@@ -243,18 +239,23 @@ export async function initEmblemScene(stage, assets) {
     new THREE.Euler(-0.025, 0, 0, "XYZ"),
   );
   const ambientOrientation = initialOrientation.clone();
+  const restingUp = Y_AXIS.clone().applyQuaternion(initialOrientation.clone().invert());
   const motion = {
     current: initialOrientation.clone(),
+    // Where the hand holds the lion while it is dragged.
+    grip: initialOrientation.clone(),
     angularVelocity: new THREE.Vector3(),
     dragAngularSpeed: 0,
     dragging: false,
     returning: false,
+    // Which way it spins, and how fast, when left alone.
+    spin: CRUISE_ANGULAR_SPEED,
     pointerId: null,
     lastPointer: new THREE.Vector2(),
-    lastPointerTime: null,
-    hasPointerMotion: false,
   };
   emblem.quaternion.copy(motion.current);
+  const gaze = createGaze(CRUISE_ANGULAR_SPEED);
+  let gazePointer = null;
 
   stage.dataset.modelState = "ready";
   stage.dataset.modelReadyMs = (performance.now() - assets.startedAt).toFixed(1);
@@ -286,26 +287,21 @@ export async function initEmblemScene(stage, assets) {
   const rotationDelta = new THREE.Quaternion();
   const yawDelta = new THREE.Quaternion();
   const pitchDelta = new THREE.Quaternion();
-  const rotationAxis = new THREE.Vector3();
-  const sampledAngularVelocity = new THREE.Vector3();
-  const inverseCurrentOrientation = new THREE.Quaternion();
-  const returnError = new THREE.Quaternion();
-  const returnAcceleration = new THREE.Vector3();
   const normalVector = new THREE.Vector3();
   const sideVector = new THREE.Vector3();
-  const returnAxis = new THREE.Vector3();
+  const poseUp = new THREE.Vector3();
+  const poseAngles = new THREE.Euler();
 
-  function updateTargetUprightOrientation(currentOrientation, outTarget) {
+  function headingOf(currentOrientation) {
     normalVector.set(0, 0, 1).applyQuaternion(currentOrientation);
     const horizSq = normalVector.x * normalVector.x + normalVector.z * normalVector.z;
-    let yaw;
-    if (horizSq > 1e-6) {
-      yaw = Math.atan2(normalVector.x, normalVector.z);
-    } else {
-      sideVector.set(1, 0, 0).applyQuaternion(currentOrientation);
-      yaw = Math.atan2(-sideVector.z, sideVector.x);
-    }
-    outTarget.setFromAxisAngle(Y_AXIS, yaw).multiply(initialOrientation);
+    if (horizSq > 1e-6) return Math.atan2(normalVector.x, normalVector.z);
+    sideVector.set(1, 0, 0).applyQuaternion(currentOrientation);
+    return Math.atan2(-sideVector.z, sideVector.x);
+  }
+
+  function updateTargetUprightOrientation(currentOrientation, outTarget) {
+    outTarget.setFromAxisAngle(Y_AXIS, headingOf(currentOrientation)).multiply(initialOrientation);
     return outTarget;
   }
 
@@ -315,11 +311,10 @@ export async function initEmblemScene(stage, assets) {
     event.preventDefault();
     motion.dragging = true;
     motion.returning = false;
-    motion.angularVelocity.set(0, 0, 0);
-    motion.dragAngularSpeed = 0;
+    // It keeps its momentum, so the hand has to slow it down.
+    motion.grip.copy(motion.current);
+    gaze.yield();
     motion.pointerId = event.pointerId;
-    motion.lastPointerTime = event.timeStamp;
-    motion.hasPointerMotion = false;
     motion.lastPointer.set(event.clientX, event.clientY);
     canvas.classList.add("is-dragging");
     canvas.setPointerCapture(event.pointerId);
@@ -335,49 +330,74 @@ export async function initEmblemScene(stage, assets) {
     yawDelta.setFromAxisAngle(Y_AXIS, yawAngle);
     pitchDelta.setFromAxisAngle(X_AXIS, pitchAngle);
     rotationDelta.multiplyQuaternions(pitchDelta, yawDelta).normalize();
-    const rawAngle = 2 * Math.acos(THREE.MathUtils.clamp(rotationDelta.w, -1, 1));
-    if (rawAngle > 1e-5) {
-      rotationAxis.set(rotationDelta.x, rotationDelta.y, rotationDelta.z).normalize();
-      const pointerDelta = THREE.MathUtils.clamp(
-        (event.timeStamp - motion.lastPointerTime) / 1000,
-        1 / 240,
-        1 / 20,
-      );
-      const limitedAngle = Math.min(
-        rawAngle,
-        MAX_DRAG_ANGULAR_SPEED * pointerDelta,
-      );
-      motion.dragAngularSpeed = limitedAngle / pointerDelta;
-      rotationDelta.setFromAxisAngle(rotationAxis, limitedAngle);
-      motion.current.premultiply(rotationDelta).normalize();
-
-      sampledAngularVelocity
-        .copy(rotationAxis)
-        .multiplyScalar(Math.min(MAX_RELEASE_SPEED, limitedAngle / pointerDelta));
-      if (motion.hasPointerMotion) motion.angularVelocity.lerp(sampledAngularVelocity, 0.58);
-      else motion.angularVelocity.copy(sampledAngularVelocity);
-      motion.hasPointerMotion = true;
-    }
+    moveGrip(motion, rotationDelta);
+    if (reducedMotion.matches) motion.current.copy(motion.grip);
     motion.lastPointer.set(event.clientX, event.clientY);
-    motion.lastPointerTime = event.timeStamp;
   }
 
-  // The cursor's ray as sideways and upward slopes, for parting the grass.
-  function brushTarget() {
-    if (!brushPointer || reducedMotion.matches) return null;
+  // A pointer's ray from the camera, as sideways and upward slopes.
+  function pointerRay(pointer) {
     const bounds = canvas.getBoundingClientRect();
     brushRay.set(
-      ((brushPointer.x - bounds.left) / bounds.width) * 2 - 1,
-      1 - ((brushPointer.y - bounds.top) / bounds.height) * 2,
+      ((pointer.x - bounds.left) / bounds.width) * 2 - 1,
+      1 - ((pointer.y - bounds.top) / bounds.height) * 2,
       0.5,
     ).unproject(camera).sub(camera.position);
     return { x: brushRay.x / -brushRay.z, y: brushRay.y / -brushRay.z };
+  }
+  // The grass parts around the cursor.
+  function brushTarget() {
+    return brushPointer && !reducedMotion.matches ? pointerRay(brushPointer) : null;
   }
   canvas.addEventListener("pointermove", (event) => {
     brushPointer = { x: event.clientX, y: event.clientY };
   });
   for (const type of ["pointerleave", "pointercancel"]) {
     canvas.addEventListener(type, () => { brushPointer = null; });
+  }
+
+  // Touch has no resting cursor, so touch screens keep the plain spin.
+  function trackGazePointer(event) {
+    if (event.pointerType === "touch") return;
+    gazePointer = { x: event.clientX, y: event.clientY };
+    gaze.moved();
+  }
+  function forgetGazePointer() { gazePointer = null; }
+  window.addEventListener("pointermove", trackGazePointer, { passive: true });
+  document.documentElement.addEventListener("pointerleave", forgetGazePointer);
+
+  // The lion's turn, nod, and sideways rock with their speeds, or null while a
+  // throw still has it off balance.
+  function readPose() {
+    const { x, y, z } = motion.angularVelocity;
+    poseUp.copy(restingUp).applyQuaternion(motion.current);
+    if (!isBalanced(poseUp.angleTo(Y_AXIS), Math.hypot(x, z), y)) return null;
+    poseAngles.setFromQuaternion(rotationDelta.copy(initialOrientation).invert().premultiply(motion.current), "YXZ");
+    const { x: pitch, y: yaw, z: roll } = poseAngles;
+    const pitchSpeed = x * Math.cos(yaw) - z * Math.sin(yaw);
+    const rollSpeed = (x * Math.sin(yaw) + z * Math.cos(yaw)) / Math.cos(pitch);
+    return { yaw, pitch, roll, pitchSpeed, rollSpeed, yawSpeed: y + rollSpeed * Math.sin(pitch) };
+  }
+
+  function applyGaze() {
+    const { yaw, pitch, roll, yawSpeed, pitchSpeed, rollSpeed } = gaze;
+    motion.current.setFromEuler(poseAngles.set(pitch, yaw, roll, "YXZ")).multiply(initialOrientation).normalize();
+    // Keep the true spin, so a hand that grabs it feels the motion it had.
+    const across = rollSpeed * Math.cos(pitch);
+    motion.angularVelocity.set(
+      pitchSpeed * Math.cos(yaw) + across * Math.sin(yaw),
+      yawSpeed - rollSpeed * Math.sin(pitch),
+      across * Math.cos(yaw) - pitchSpeed * Math.sin(yaw),
+    );
+  }
+
+  function nearbyGazeTarget() {
+    // An open dialog locks scrolling and covers the lion.
+    const root = document.documentElement;
+    if (!gazePointer || !gaze.attentive || root.style.overflow === "hidden") return null;
+    const cell = parseFloat(root.style.getPropertyValue("--grid-unit")) || 52;
+    if (!isNear(gazePointer, stage.getBoundingClientRect(), cell, gaze.facing)) return null;
+    return aimFrom(pointerRay(gazePointer), camera.position, emblem.position.y);
   }
 
   function endPointer(event) {
@@ -399,24 +419,14 @@ export async function initEmblemScene(stage, assets) {
       return;
     }
 
-    const elapsedSinceMove = event.timeStamp - (motion.lastPointerTime || event.timeStamp);
-    if (!motion.hasPointerMotion || elapsedSinceMove > 120) {
-      motion.angularVelocity.set(0, CRUISE_ANGULAR_SPEED, 0);
-    } else {
-      if (motion.angularVelocity.y >= 0 && motion.angularVelocity.y < CRUISE_ANGULAR_SPEED) {
-        motion.angularVelocity.y = CRUISE_ANGULAR_SPEED;
-      }
-      if (motion.angularVelocity.lengthSq() > MAX_RELEASE_SPEED * MAX_RELEASE_SPEED) {
-        motion.angularVelocity.setLength(MAX_RELEASE_SPEED);
-      }
-    }
+    // It leaves the hand exactly as it was moving.
+    setSpin(spinAfter(motion.angularVelocity.y, motion.spin));
+    motion.returning = true;
+  }
 
-    updateTargetUprightOrientation(motion.current, ambientOrientation);
-    const tiltOffset = motion.current.angleTo(ambientOrientation);
-    const tiltVel = Math.hypot(motion.angularVelocity.x, motion.angularVelocity.z);
-    const yawVelDiff = Math.abs(motion.angularVelocity.y - CRUISE_ANGULAR_SPEED);
-
-    motion.returning = tiltOffset > 0.005 || tiltVel > 0.01 || yawVelDiff > 0.02;
+  function setSpin(spin) {
+    motion.spin = spin;
+    gaze.spinSpeed = spin;
   }
 
   canvas.addEventListener("pointerdown", onPointerDown);
@@ -436,8 +446,9 @@ export async function initEmblemScene(stage, assets) {
       dismissInteractionGuide();
       updateTargetUprightOrientation(motion.current, ambientOrientation);
       motion.current.copy(ambientOrientation);
+      gaze.yield();
       if (reducedMotion.matches) motion.angularVelocity.set(0, 0, 0);
-      else motion.angularVelocity.set(0, CRUISE_ANGULAR_SPEED, 0);
+      else motion.angularVelocity.set(0, motion.spin, 0);
       motion.returning = false;
       event.preventDefault();
       return;
@@ -453,6 +464,8 @@ export async function initEmblemScene(stage, assets) {
     rotationDelta.setFromAxisAngle(axis, step * direction);
     motion.current.premultiply(rotationDelta).normalize();
     motion.angularVelocity.copy(axis).multiplyScalar(0.28 * direction);
+    if (axis === Y_AXIS) setSpin(Math.sign(direction) * CRUISE_ANGULAR_SPEED);
+    gaze.yield();
     motion.returning = !reducedMotion.matches;
     if (reducedMotion.matches) motion.angularVelocity.set(0, 0, 0);
     event.preventDefault();
@@ -527,77 +540,25 @@ export async function initEmblemScene(stage, assets) {
     }
 
     if (!reducedMotion.matches) {
+      lighting.crackLight.value.x += delta;
       if (!motion.dragging) {
         updateTargetUprightOrientation(motion.current, ambientOrientation);
-        const tiltError = motion.current.angleTo(ambientOrientation);
-
-        if (motion.returning) {
-          inverseCurrentOrientation.copy(motion.current).invert();
-          returnError
-            .multiplyQuaternions(ambientOrientation, inverseCurrentOrientation)
-            .normalize();
-          if (returnError.w < 0) {
-            returnError.x *= -1;
-            returnError.y *= -1;
-            returnError.z *= -1;
-            returnError.w *= -1;
-          }
-          const returnAngle = 2 * Math.acos(
-            THREE.MathUtils.clamp(returnError.w, -1, 1),
-          );
-
-          // Restoring torque acts strictly on the tilt axes (X and Z) so the swivel rotation (Y)
-          // is never stopped, reversed, or frozen.
-          returnAxis.set(returnError.x, 0, returnError.z);
-          returnAcceleration.set(0, 0, 0);
-          if (returnAxis.lengthSq() > 1e-8 && returnAngle > 1e-5) {
-            returnAxis.normalize();
-            returnAcceleration
-              .copy(returnAxis)
-              .multiplyScalar(returnAngle * RETURN_SPRING_STRENGTH);
-          }
-          returnAcceleration.x -= RETURN_DAMPING * motion.angularVelocity.x;
-          returnAcceleration.z -= RETURN_DAMPING * motion.angularVelocity.z;
-
-          if (returnAcceleration.lengthSq() > MAX_RETURN_ACCELERATION ** 2) {
-            returnAcceleration.setLength(MAX_RETURN_ACCELERATION);
-          }
-
-          // Greased swivel drive on Y: smoothly converges toward cruising speed
-          const yawAcceleration =
-            (CRUISE_ANGULAR_SPEED - motion.angularVelocity.y) * SWIVEL_DRIVE_STRENGTH;
-
-          motion.angularVelocity.x += returnAcceleration.x * delta;
-          motion.angularVelocity.y += yawAcceleration * delta;
-          motion.angularVelocity.z += returnAcceleration.z * delta;
-
-          if (motion.angularVelocity.lengthSq() > MAX_RETURN_ANGULAR_SPEED ** 2) {
-            motion.angularVelocity.setLength(MAX_RETURN_ANGULAR_SPEED);
-          }
-
-          const currentAngularSpeed = motion.angularVelocity.length();
-          if (currentAngularSpeed > 1e-5) {
-            rotationAxis.copy(motion.angularVelocity).multiplyScalar(1 / currentAngularSpeed);
-            rotationDelta.setFromAxisAngle(rotationAxis, currentAngularSpeed * delta);
-            motion.current.premultiply(rotationDelta).normalize();
-          }
-
-          // Seamless convergence check: critically damped settling with no visual hitch or snap
-          const tiltVel = Math.hypot(motion.angularVelocity.x, motion.angularVelocity.z);
-          const yawVelDiff = Math.abs(motion.angularVelocity.y - CRUISE_ANGULAR_SPEED);
-          if (tiltError < 0.008 && tiltVel < 0.015 && yawVelDiff < 0.02) {
-            motion.returning = false;
-            motion.angularVelocity.set(0, CRUISE_ANGULAR_SPEED, 0);
-            updateTargetUprightOrientation(motion.current, ambientOrientation);
-          }
+        if (gaze.update(delta, nearbyGazeTarget(), readPose)) {
+          motion.returning = false;
+          applyGaze();
+        } else if (motion.returning) {
+          if (coast(motion, delta, motion.spin, restingUp)) motion.returning = false;
         } else {
-          // Pure idle rotation: rotate around Y at CRUISE_ANGULAR_SPEED
-          motion.angularVelocity.set(0, CRUISE_ANGULAR_SPEED, 0);
-          rotationDelta.setFromAxisAngle(Y_AXIS, CRUISE_ANGULAR_SPEED * delta);
+          // Pure idle rotation around Y
+          motion.angularVelocity.set(0, motion.spin, 0);
+          rotationDelta.setFromAxisAngle(Y_AXIS, motion.spin * delta);
           motion.current.premultiply(rotationDelta).normalize();
           ambientOrientation.copy(motion.current);
         }
       } else {
+        gaze.yield();
+        followGrip(motion, delta);
+        motion.dragAngularSpeed = motion.angularVelocity.length();
         updateTargetUprightOrientation(motion.current, ambientOrientation);
       }
     }
@@ -620,7 +581,7 @@ export async function initEmblemScene(stage, assets) {
   function reportState(now, physicsMs) {
     const motionState = motion.dragging
       ? "dragging"
-      : motion.returning ? "returning" : "idle";
+      : motion.returning ? "returning" : gaze.active ? "facing" : "idle";
     if (motionState === reportedMotion && now - reportedAt < REPORT_INTERVAL_MS) return;
     reportedAt = now;
     reportedMotion = motionState;
@@ -710,6 +671,8 @@ export async function initEmblemScene(stage, assets) {
     visibilityObserver?.disconnect();
     document.removeEventListener("visibilitychange", syncAnimation);
     window.removeEventListener("portfolio:theme", updateTheme);
+    window.removeEventListener("pointermove", trackGazePointer);
+    document.documentElement.removeEventListener("pointerleave", forgetGazePointer);
     disposePreview?.();
     grass?.dispose();
     studioEnv?.dispose();
@@ -718,6 +681,7 @@ export async function initEmblemScene(stage, assets) {
     textures?.reliefFront?.dispose();
     textures?.reliefBack?.dispose();
     textures?.engraving?.dispose();
+    textures?.cracks?.dispose();
     if (textures?.albedoCache) {
       Object.values(textures.albedoCache).forEach((tex) => tex?.dispose());
     }

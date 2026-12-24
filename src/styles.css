@@ -49,21 +49,21 @@
   --card-shadow-hover: 0 6px 16px rgba(0, 0, 0, 0.07);
   --grid-ink: rgb(35, 61, 58);
   --grid-line: color-mix(in srgb, var(--grid-ink) 10%, transparent);
-  --maze-wall: rgba(35, 61, 58, 0.42);
+  --maze-wall: rgba(35, 61, 58, 0.85);
   --maze-spotlight: rgba(78, 129, 204, 0.115);
   --maze-wall-width: 2.4px;
-  --maze-relief: rgba(35, 61, 58, 0.15);
+  --maze-relief: rgba(35, 61, 58, 0.2);
   --maze-explored-start: #2f8a57;
   --maze-explored-middle: #c08a1c;
   --maze-explored-end: #b8432f;
-  --maze-explored-opacity: 0.1;
-  --maze-win-wall: rgba(29, 97, 65, 0.78);
-  --maze-lose-wall: rgba(158, 68, 65, 0.74);
+  --maze-explored-opacity: 0.4;
+  --maze-win-wall: rgba(29, 97, 65, 0.96);
+  --maze-lose-wall: rgba(158, 68, 65, 0.95);
   --maze-frontier: #b58b00;
-  --maze-frontier-opacity: 0.16;
+  --maze-frontier-opacity: 0.66;
   --maze-path-fill: #238656;
-  --maze-active-cell-opacity: 0.24;
-  --maze-path-opacity: 0.38;
+  --maze-active-cell-opacity: 0.7;
+  --maze-path-opacity: 0.72;
   --maze-firefly: #e08a00;
   --maze-firefly-glow: rgba(240, 160, 20, 0.68);
   --page-max-width: 940px;
@@ -120,20 +120,20 @@
   --card-shadow-hover: 0 8px 24px rgba(0, 0, 0, 0.45);
   --grid-ink: rgb(224, 239, 232);
   --grid-line: color-mix(in srgb, var(--grid-ink) 10%, transparent);
-  --maze-wall: rgba(224, 239, 232, 0.4);
+  --maze-wall: rgba(224, 239, 232, 0.5);
   --maze-spotlight: rgba(149, 195, 255, 0.17);
   --maze-relief: rgba(3, 9, 6, 0.62);
   --maze-explored-start: #4fb87a;
   --maze-explored-middle: #e6b845;
   --maze-explored-end: #e0604a;
-  --maze-explored-opacity: 0.12;
+  --maze-explored-opacity: 0.24;
   --maze-win-wall: rgba(168, 223, 183, 0.75);
   --maze-lose-wall: rgba(218, 138, 133, 0.72);
   --maze-frontier: #f5d34f;
-  --maze-frontier-opacity: 0.18;
+  --maze-frontier-opacity: 0.33;
   --maze-path-fill: #79dc99;
-  --maze-active-cell-opacity: 0.28;
-  --maze-path-opacity: 0.4;
+  --maze-active-cell-opacity: 0.44;
+  --maze-path-opacity: 0.53;
   --maze-firefly: #fff3b0;
   --maze-firefly-glow: rgba(247, 214, 92, 0.68);
   --background-grain-opacity: 0.17;
@@ -329,14 +329,17 @@ body::after {
   pointer-events: none;
 }
 
-.gutter-maze-course {
+.gutter-maze-course,
+.gutter-maze-outgoing,
+.gutter-maze-frame {
   position: absolute;
   top: 0;
 }
 
-.gutter-maze-course::before {
+.gutter-maze-frame::before {
   content: "";
   position: fixed;
+  z-index: -1;
   top: 0;
   left: calc(var(--maze-left) - 12px);
   width: calc(var(--maze-width) + 24px);
@@ -347,11 +350,11 @@ body::after {
     transparent 100%);
   mask-image: linear-gradient(to right, transparent, #000 12%, #000 88%, transparent);
   filter: blur(12px);
-  opacity: var(--maze-round-opacity, 1);
   pointer-events: none;
 }
 
 .gutter-maze-walls,
+.gutter-maze-result,
 .gutter-maze-search {
   position: absolute;
   inset: 0;
@@ -360,20 +363,31 @@ body::after {
   height: 100%;
 }
 
-.gutter-maze-walls {
+.gutter-maze-walls,
+.gutter-maze-result {
   overflow: visible;
   fill: none;
-  stroke: var(--maze-wall);
-  stroke-width: var(--maze-wall-width);
   stroke-linecap: round;
   stroke-linejoin: round;
 }
 
-.gutter-maze-drawing,
-.gutter-maze-glow,
-.gutter-maze-fireflies,
-.gutter-maze-search {
-  opacity: var(--maze-round-opacity, 1);
+/* The result layer reuses this path, so its color has to come from each layer. */
+.gutter-maze-walls {
+  stroke: var(--maze-wall);
+  stroke-width: var(--maze-wall-width);
+}
+
+.gutter-maze-result {
+  stroke-width: 2.6px;
+  opacity: 0;
+}
+
+[data-outcome="win"] > .gutter-maze-result {
+  stroke: var(--maze-win-wall);
+}
+
+[data-outcome="lose"] > .gutter-maze-result {
+  stroke: var(--maze-lose-wall);
 }
 
 .gutter-maze-relief {
@@ -448,7 +462,7 @@ body::after {
 .gutter-maze-solution {
   fill: var(--maze-path-fill);
   stroke: none;
-  opacity: 0;
+  opacity: var(--maze-path-opacity);
 }
 
 .gutter-maze-wall-retrace {
@@ -457,37 +471,19 @@ body::after {
 }
 
 @media (prefers-reduced-motion: no-preference) {
-  .gutter-maze-course[data-outcome="win"] .gutter-maze-walls {
-    animation: maze-win-pulse 3600ms ease-in-out var(--maze-result-delay, 0ms) both;
+  [data-outcome] > .gutter-maze-result {
+    animation: maze-result-pulse 3200ms ease-in-out var(--maze-result-delay, 0ms) both;
   }
 
-  .gutter-maze-course[data-outcome="win"] .gutter-maze-solution {
-    animation: maze-path-pulse 3600ms ease-in-out var(--maze-result-delay, 0ms) both;
-  }
-
-  .gutter-maze-course[data-outcome="lose"] .gutter-maze-walls {
-    animation: maze-lose-pulse 3600ms ease-in-out var(--maze-result-delay, 0ms) both;
-  }
-
-  #gutter-mazes-root[data-state="paused"] .gutter-maze-walls,
-  #gutter-mazes-root[data-state="paused"] .gutter-maze-solution {
+  #gutter-mazes-root[data-state="paused"] .gutter-maze-result {
     animation-play-state: paused;
   }
 }
 
-@keyframes maze-win-pulse {
-  0%, 100% { stroke: var(--maze-wall); stroke-width: var(--maze-wall-width); }
-  10%, 90% { stroke: var(--maze-win-wall); stroke-width: 2.6px; }
-}
-
-@keyframes maze-lose-pulse {
-  0%, 100% { stroke: var(--maze-wall); stroke-width: var(--maze-wall-width); }
-  10%, 90% { stroke: var(--maze-lose-wall); stroke-width: 2.6px; }
-}
-
-@keyframes maze-path-pulse {
-  0%, 100% { opacity: 0.08; }
-  10%, 90% { opacity: var(--maze-path-opacity); }
+/* Opacity alone, so the compositor can play the flash. */
+@keyframes maze-result-pulse {
+  0%, 100% { opacity: 0; }
+  12%, 80% { opacity: 1; }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -584,6 +580,9 @@ canvas:focus-visible {
   min-height: var(--grid-unit);
   align-items: center;
   gap: 12px;
+  /* Mirror the space right of the 20px theme icon at the header's other end. */
+  --brand-inset: calc((var(--grid-unit) - 20px) / 2);
+  padding-left: var(--brand-inset);
   text-decoration: none;
 }
 
@@ -3045,11 +3044,11 @@ body:has(.project-dialog-overlay) .projects-scroll-arrow {
     container-type: inline-size;
   }
 
-  /* Fit the brand to the space beside the header's six control cells, keeping 8px
-     clear of them after the 6px gap. At these sizes the name renders about
+  /* Fit the inset brand to the space beside the header's six control cells,
+     keeping 8px clear of them after the 6px gap. At these sizes the name renders about
      6.72em wide and the 1.5em-tall lion 1.28em; 8.2em leaves rendering slack. */
   .site-header .brand {
-    --brand-size: min(1.0625rem, (100cqi - 6 * var(--grid-unit) - 14px) / 8.2);
+    --brand-size: min(1.0625rem, (100cqi - 6 * var(--grid-unit) - var(--brand-inset) - 14px) / 8.2);
     min-width: 0;
     gap: 6px;
   }

@@ -11,16 +11,21 @@ const REVEAL_FADE_MS = 560;
 const ACTIVE_UPDATE_MS = 900;
 const ACTIVE_FADE_OUT_MS = 240;
 const ACTIVE_FADE_IN_MS = 320;
-const ENTRY_MS = 800;
-const EXIT_MS = 700;
-const PULSE_MS = 3600;
+const ENTRY_MS = 500;
+const PULSE_MS = 3200;
+// The old walls clear before the new ones appear. Overlapping them would show
+// two mazes at once, with lines that belong to neither.
+const CLEAR_MS = 350;
+const APPEAR_MS = 500;
+// Build the next round after the winner's run, one side per frame.
+const PREPARE_MS = 2900;
 // Allow for clock jitter, so a 60Hz display never skips every other frame.
 const FRAME_MS = 1000 / 60 - 2;
 // The faint search squares cover two page-tall canvases, which are costly to
 // redraw. Their slow fades look the same at 30fps.
 const SEARCH_FRAME_MS = 1000 / 30 - 2;
 const RUNNER_DELAY_MS = 260;
-const RUNNER_MS = 2600;
+const RUNNER_MS = 1700;
 const RUNNER_CELLS = 12;
 const EXPLORED_TINTS = 24;
 const FIREFLIES = 16;
@@ -36,6 +41,8 @@ export function exploredTints(stops, count = EXPLORED_TINTS) {
       + (channels[from + 1][channel] - value) * (position - from)).toString(16).padStart(2, "0")).join("")}`;
   });
 }
+const FADE_IN = [{ opacity: 0 }, { opacity: 1 }];
+const FADE_OUT = [{ opacity: 1 }, { opacity: 0 }];
 const ease = value => {
   const t = Math.max(0, Math.min(1, value));
   return t * t * (3 - 2 * t);
@@ -103,12 +110,11 @@ function sizeCourse(course, left, geometry) {
   const svg = element.querySelector("svg");
   const canvas = element.querySelector("canvas");
   Object.assign(element.style, { left: `${left}px`, width: `${width}px`, height: `${height}px` });
-  element.style.setProperty("--maze-left", `${left}px`);
-  element.style.setProperty("--maze-width", `${width}px`);
-  svg.setAttribute("viewBox", `0 0 ${width} ${drawingHeight}`);
-  svg.style.height = `${drawingHeight}px`;
+  for (const layer of [svg, course.result]) {
+    layer.setAttribute("viewBox", `0 0 ${width} ${drawingHeight}`);
+    layer.style.height = `${drawingHeight}px`;
+  }
   sketchWalls(maze, unit).forEach((stroke, index) => course.strokes[index].setAttribute("d", stroke));
-  placeLimbs(course.limbs, width, unit);
   for (const target of svg.querySelectorAll("mask, mask rect")) {
     // Leave room for strokes that end on the outer edges.
     target.setAttribute("x", "-4");
@@ -122,6 +128,24 @@ function sizeCourse(course, left, geometry) {
   context?.setTransform(canvas.width / width, 0, 0, canvas.height / drawingHeight, 0, 0);
   course.width = width;
   course.height = drawingHeight;
+}
+
+// The limbs and the light above them stay put while rounds change.
+function createFrame(side) {
+  const element = document.createElement("div");
+  element.className = "gutter-maze-frame";
+  element.dataset.side = side;
+  const limbs = createLimbs(side);
+  element.append(...limbs);
+  return { element, limbs };
+}
+
+function sizeFrame({ element, limbs }, left, { unit, columns, height }) {
+  const width = columns * unit;
+  Object.assign(element.style, { left: `${left}px`, width: `${width}px`, height: `${height}px` });
+  element.style.setProperty("--maze-left", `${left}px`);
+  element.style.setProperty("--maze-width", `${width}px`);
+  placeLimbs(limbs, width, unit);
 }
 
 function createCourse(maze, side, left, geometry) {
@@ -150,9 +174,16 @@ function createCourse(maze, side, left, geometry) {
   relief.classList.add("gutter-maze-relief");
   relief.setAttribute("href", `#${wall.id}`);
   drawing.prepend(relief);
+  // The result is a colored copy of the walls on its own layer. Fading that
+  // layer avoids repainting the page-tall maze on every frame of the flash.
+  const result = document.createElementNS(SVG_NS, "svg");
+  result.classList.add("gutter-maze-result");
+  result.setAttribute("preserveAspectRatio", "none");
   const solution = document.createElementNS(SVG_NS, "path");
   solution.classList.add("gutter-maze-solution");
-  drawing.append(solution);
+  const resultWalls = document.createElementNS(SVG_NS, "use");
+  resultWalls.setAttribute("href", `#${wall.id}`);
+  result.append(resultWalls, solution);
   // Tile small grain images, rather than filtering the full-page maze.
   // Mask only the walls so the search and winning cell fills stay legible.
   const definitions = document.createElementNS(SVG_NS, "defs");
@@ -176,7 +207,6 @@ function createCourse(maze, side, left, geometry) {
   mask.append(texture);
   definitions.append(pattern, mask);
   svg.append(definitions);
-  const limbs = createLimbs(side);
   const canvas = document.createElement("canvas");
   canvas.className = "gutter-maze-search";
   const context = canvas.getContext("2d");
@@ -192,11 +222,8 @@ function createCourse(maze, side, left, geometry) {
     return cell;
   });
   glow.append(lantern, ...runner);
-  // Fireflies rise in front of the walls and the lit route.
-  const swarm = document.createElement("div");
-  swarm.className = "gutter-maze-fireflies";
-  element.append(glow, svg, canvas, ...limbs, swarm);
-  const course = { element, maze, search: createMazeSearch(maze), context, solution, strokes: [wall, retrace], limbs, lantern, runner, swarm, fireflies: [],
+  element.append(glow, svg, result, canvas);
+  const course = { element, maze, search: createMazeSearch(maze), context, solution, result, strokes: [wall, retrace], lantern, runner,
     displayedStates: new Uint8Array(maze.walls.length), previousStates: new Uint8Array(maze.walls.length),
     activeCell: -1, previousActiveCell: -1 };
   sizeCourse(course, left, geometry);
@@ -210,9 +237,13 @@ export function initGutterMazes() {
   const container = document.createElement("div");
   container.id = "gutter-mazes-root";
   container.setAttribute("aria-hidden", "true");
+  const frames = ["left", "right"].map(createFrame);
+  // Fireflies rise in front of everything.
+  const swarm = document.createElement("div");
+  swarm.className = "gutter-maze-fireflies";
   document.body.append(container);
   const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
-  let geometry, courses = [], frame, measureFrame;
+  let geometry, courses = [], upcoming = [], outgoing = [], fades = [], flights = [], frame, measureFrame;
   let elapsed = 0, previousTime, paintedAt = -Infinity, searchPaintedAt = -Infinity, revealedAt = ENTRY_MS, round = 0, resolvedAt;
   let activeUpdatedAt = ENTRY_MS;
   // One round keeps its progress and every size it has been drawn at, so
@@ -228,10 +259,26 @@ export function initGutterMazes() {
     cancelAnimationFrame(frame);
     frame = undefined;
     previousTime = undefined;
-    for (const { fireflies } of courses) for (const { flight } of fireflies) {
-      if (flight.playState === "running") flight.pause();
-    }
+    for (const animation of [...fades, ...flights]) if (animation.playState === "running") animation.pause();
   };
+  const resumeAnimations = () => {
+    for (const animation of [...fades, ...flights]) if (animation.playState === "paused") animation.play();
+  };
+  const clearFireflies = () => {
+    for (const flight of flights) flight.cancel();
+    flights = [];
+    swarm.replaceChildren();
+  };
+  // Finish any change of round at once, leaving only the current maze.
+  const settleRound = () => {
+    for (const fade of fades) fade.cancel();
+    for (const { element } of outgoing) element.remove();
+    fades = [];
+    outgoing = [];
+    upcoming = [];
+  };
+  const showCourses = () => container.replaceChildren(...[...outgoing, ...courses].map(course => course.element),
+    ...frames.map(({ element }) => element), swarm);
   const updateColors = () => {
     const style = getComputedStyle(root);
     colors = Object.fromEntries(["maze-frontier", "maze-path-fill"].map(name =>
@@ -243,14 +290,32 @@ export function initGutterMazes() {
     exploredOpacity = parseFloat(style.getPropertyValue("--maze-explored-opacity"));
     searchPaintPending = true;
   };
-  const newRound = () => {
-    const start = Math.floor(random() * geometry.columns), goal = Math.floor(random() * geometry.columns);
-    courses = ["left", "right"].map((side, index) => {
-      const maze = generateMaze(geometry.columns, geometry.rows, Math.floor(random() * 4294967296), start, goal);
-      return createCourse(maze, side, index ? geometry.right : geometry.left, geometry);
-    });
+  const prepareSide = () => {
+    const [first] = upcoming;
+    const start = first ? first.maze.start : Math.floor(random() * geometry.columns);
+    const goal = first ? first.maze.goal % geometry.columns : Math.floor(random() * geometry.columns);
+    const maze = generateMaze(geometry.columns, geometry.rows, Math.floor(random() * 4294967296), start, goal);
+    upcoming.push(createCourse(maze, first ? "right" : "left", first ? geometry.right : geometry.left, geometry));
+  };
+  const newRound = ({ fade = true } = {}) => {
+    while (upcoming.length < 2) prepareSide();
+    const next = upcoming, previous = fade ? courses : [];
+    settleRound();
+    clearFireflies();
+    outgoing = previous;
+    courses = next;
+    // A new class keeps the fading maze apart from the one being searched.
+    for (const { element } of outgoing) element.className = "gutter-maze-outgoing";
     layouts = [courses.map(course => course.maze)];
-    container.replaceChildren(...courses.map(course => course.element));
+    if (outgoing.length) outgoing.at(-1).element.after(...courses.map(course => course.element));
+    else showCourses();
+    // The compositor plays these fades, so a busy main thread cannot stall them.
+    if (fade && !reducedMotion.matches) {
+      const timing = { easing: "ease-in-out", fill: "both" };
+      const delay = outgoing.length ? CLEAR_MS : 0;
+      fades = [...outgoing.map(({ element }) => element.animate(FADE_OUT, { ...timing, duration: CLEAR_MS })),
+        ...courses.map(({ element }) => element.animate(FADE_IN, { ...timing, delay, duration: APPEAR_MS }))];
+    }
     container.dataset.round = String(++round);
     elapsed = 0;
     decisions = 0;
@@ -263,7 +328,7 @@ export function initGutterMazes() {
   };
   const phase = () => elapsed < ENTRY_MS ? "entering"
     : resolvedAt === undefined ? "searching"
-    : elapsed < resolvedAt + PULSE_MS ? "celebrating" : "exiting";
+    : "celebrating";
   const advance = course => {
     const { search, element } = course;
     search.step();
@@ -300,7 +365,7 @@ export function initGutterMazes() {
     return { cell: course.activeCell, opacity: ease((age - fadeOut) / ACTIVE_FADE_IN_MS) };
   };
   const releaseFireflies = course => {
-    const { search, maze, swarm } = course;
+    const { search, maze } = course;
     const { unit } = geometry;
     // The route spans the whole page. Spend the few lights on the part in view.
     const visible = search.path.map((cell, index) => ({ cell, index })).filter(({ cell }) => {
@@ -310,32 +375,34 @@ export function initGutterMazes() {
     if (!visible.length) return;
     const random = seededRandom(maze.seed ^ 0xF1F7);
     const count = Math.min(FIREFLIES, visible.length);
-    course.fireflies = Array.from({ length: count }, (_, index) => {
+    for (let index = 0; index < count; index++) {
       const spot = visible[Math.floor((index + random()) / count * visible.length)];
       const element = document.createElement("div");
       element.className = "gutter-maze-firefly";
+      element.dataset.side = course.element.dataset.side;
+      const left = element.dataset.side === "left" ? geometry.left : geometry.right;
       const x = spot.cell % maze.columns + 0.25 + random() * 0.5;
       const y = Math.floor(spot.cell / maze.columns) + 0.3 + random() * 0.4;
       // Each light lifts off just after the winning run crosses its cell.
-      const delay = RUNNER_DELAY_MS + RUNNER_MS * spot.index / (search.path.length + RUNNER_CELLS) + random() * 420;
-      const duration = PULSE_MS + EXIT_MS - delay;
+      const delay = RUNNER_DELAY_MS + RUNNER_MS * spot.index / (search.path.length + RUNNER_CELLS) + random() * 200;
+      // Every light is out before the walls start to change.
+      const duration = PULSE_MS - delay;
       // The compositor plays the planned flight, so it stays smooth while
       // the emblem and the page keep the main thread busy.
       const flight = element.animate(planFireflyFlight(random, duration).map(sample => ({
         offset: sample.offset, opacity: sample.opacity,
-        transform: `translate3d(${((x + sample.x) * unit).toFixed(2)}px, ${((y + sample.y) * unit).toFixed(2)}px, 0) scale(${sample.scale.toFixed(3)})`,
+        transform: `translate3d(${(left + (x + sample.x) * unit).toFixed(2)}px, ${((y + sample.y) * unit).toFixed(2)}px, 0) scale(${sample.scale.toFixed(3)})`,
       })), { delay, duration, fill: "both" });
       flight.currentTime = elapsed - resolvedAt;
-      return { element, flight };
-    });
-    swarm.replaceChildren(...course.fireflies.map(({ element }) => element));
-  };
-  const resumeFireflies = () => {
-    for (const { fireflies } of courses) for (const { flight } of fireflies) {
-      if (flight.playState !== "paused") continue;
-      flight.currentTime = elapsed - resolvedAt;
-      flight.play();
+      flights.push(flight);
+      swarm.append(element);
     }
+  };
+  // Flights are planned in pixels, so a new grid size needs new ones.
+  const replanFireflies = () => {
+    clearFireflies();
+    if (resolvedAt === undefined || reducedMotion.matches) return;
+    for (const course of courses) if (course.element.dataset.outcome === "win") releaseFireflies(course);
   };
   const showOutcome = (course, won) => {
     const { element, search, solution, maze } = course;
@@ -344,7 +411,6 @@ export function initGutterMazes() {
       // as the search squares. Only the genuine optimal path is revealed.
       solution.setAttribute("d", solutionCells(maze, search.path, geometry.unit));
       element.dataset.pathLength = String(search.path.length);
-      releaseFireflies(course);
     }
     element.dataset.outcome = won ? "win" : "lose";
   };
@@ -355,6 +421,7 @@ export function initGutterMazes() {
     revealSearches();
     // Simultaneous finishes give both courses the green flash.
     for (const course of courses) showOutcome(course, course.search.status === "found");
+    replanFireflies();
   };
   const resizeRound = () => {
     // Zoom changes how many cells fit. Carry the round over: keep the shared
@@ -395,7 +462,8 @@ export function initGutterMazes() {
       }
       return course;
     });
-    container.replaceChildren(...courses.map(course => course.element));
+    showCourses();
+    replanFireflies();
     searchPaintPending = true;
   };
   const placeCell = (element, cell, maze, opacity) => {
@@ -478,16 +546,13 @@ export function initGutterMazes() {
     }
     if (resolvedAt === undefined && elapsed - revealedAt >= REVEAL_MS) revealSearches();
     if (resolvedAt === undefined && elapsed - activeUpdatedAt >= ACTIVE_UPDATE_MS) updateActiveCells();
-    if (resolvedAt !== undefined && elapsed >= resolvedAt + PULSE_MS + EXIT_MS) newRound();
+    if (resolvedAt !== undefined) {
+      if (elapsed >= resolvedAt + PULSE_MS) newRound();
+      else if (elapsed >= resolvedAt + PREPARE_MS && upcoming.length < 2) prepareSide();
+    } else if (fades.length && elapsed >= CLEAR_MS + APPEAR_MS) settleRound();
     const nextPhase = phase();
     if (container.dataset.state !== nextPhase) container.dataset.state = nextPhase;
     if (now - paintedAt >= FRAME_MS) {
-      const opacity = elapsed < ENTRY_MS ? ease(elapsed / ENTRY_MS)
-        : resolvedAt !== undefined && elapsed > resolvedAt + PULSE_MS
-          ? 1 - ease((elapsed - resolvedAt - PULSE_MS) / EXIT_MS) : 1;
-      if (container.style.getPropertyValue("--maze-round-opacity") !== String(opacity)) {
-        container.style.setProperty("--maze-round-opacity", String(opacity));
-      }
       if (resolvedAt !== undefined && elapsed < resolvedAt + PULSE_MS) paintRunners();
       if (searchPaintPending && now - searchPaintedAt >= SEARCH_FRAME_MS) {
         paintSearches();
@@ -512,12 +577,13 @@ export function initGutterMazes() {
     if (reducedMotion.matches) {
       stop();
       container.dataset.state = "static";
-      container.style.setProperty("--maze-round-opacity", "1");
+      settleRound();
+      clearFireflies();
       paintSearches();
       return;
     }
     container.dataset.state = phase();
-    resumeFireflies();
+    resumeAnimations();
     paintedAt = -Infinity;
     searchPaintPending = true;
     frame ??= requestAnimationFrame(tick);
@@ -541,6 +607,8 @@ export function initGutterMazes() {
       stop();
       // Zooming in can close the gutters. Hold the round until they reopen.
       if (courses.length) stashed = { courses, geometry };
+      settleRound();
+      clearFireflies();
       courses = [];
       geometry = undefined;
       container.replaceChildren();
@@ -552,27 +620,28 @@ export function initGutterMazes() {
       left: unit, right: width - (columns + 1) * unit };
     if (stashed && decisions > 0) {
       ({ courses, geometry } = stashed);
-      container.replaceChildren(...courses.map(course => course.element));
+      showCourses();
+      replanFireflies();
     }
     stashed = undefined;
     if (!geometry || Object.keys(next).some(key => Math.abs(next[key] - geometry[key]) > 0.05)) {
       const sameMazeSize = geometry && columns === geometry.columns && rows === geometry.rows;
       const alreadyVisible = courses.length > 0;
       geometry = next;
+      settleRound();
+      frames.forEach((side, index) => sizeFrame(side, index ? geometry.right : geometry.left, geometry));
       if (sameMazeSize) {
         // Browser zoom changes CSS pixels and canvas density. Resize the
         // drawing in place, preserving the searches and their animation clock.
         courses.forEach((course, index) => sizeCourse(course, index ? geometry.right : geometry.left, geometry));
-        // Flights are planned in pixels, so replan any in progress.
-        for (const course of courses) if (course.fireflies.length) releaseFireflies(course);
+        replanFireflies();
       } else if (alreadyVisible && decisions > 0) {
         resizeRound();
       } else {
-        newRound();
+        newRound({ fade: !alreadyVisible });
         // Nothing has been searched yet, but resizing a visible
         // illustration must not restart its entrance fade on every event.
         if (alreadyVisible) elapsed = ENTRY_MS;
-        container.style.setProperty("--maze-round-opacity", alreadyVisible || reducedMotion.matches ? "1" : "0");
       }
     }
     updateColors();

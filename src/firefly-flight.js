@@ -20,7 +20,7 @@ export function planFireflyFlight(random, duration) {
   const climb = between(0.3, 0.46), breeze = between(-0.1, 0.1);
   // Real fireflies brighten quickly, then dim slowly, each at its own pace.
   let pulseStart = 0, pulseLength = between(1100, 1700);
-  const goOut = duration - between(0, Math.min(900, duration * 0.3)), dimming = between(450, 800);
+  const goOut = duration - between(0, Math.min(900, duration * 0.3)), dimming = Math.min(between(600, 1000), duration * 0.4);
   const steps = Math.max(2, Math.ceil(duration / STEP_MS));
   const samples = [];
   let x = 0, y = 0;

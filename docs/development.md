@@ -36,6 +36,8 @@ For a feature change, add the relevant commands below after the quick check:
 | Signature recorder (development tool) | `npm run test:signature` |
 | Time of day around the lion | `npm run test:daylight` |
 | Cursor in the grass | `npm run test:grass` |
+| Lion facing the cursor | `npm run test:gaze` and `npm run test:smoke` |
+| Dragging and spinning the lion | `npm run test:motion` and `npm run test:smoke` |
 | 3D scene or startup scheduling | `npm run test:startup` and `npm run test:smoke` |
 
 Run `npm run check:full` for broad changes to shared styles, layout, rendering,
@@ -99,7 +101,9 @@ Two A* searches race down the side gutters on wide screens, with no interaction.
 The outer edges are acacia limbs, baked with bark, knots, thorns, and shadows by
 `scripts/generate-gutter-branches.mjs` and placed by `src/gutter-branches.js`.
 When one side wins, a green run crosses its route and up to 16 fireflies lift off
-behind it, starting only from cells in view. They fade with the round. `src/firefly-flight.js` plans
+behind it, starting only from cells in view. The fireflies go out one by one before the flash ends. Then the old walls clear and
+the next maze, built during the flash, appears. These fades, like the flash, animate
+only opacity, so the page-tall drawings are not repainted. `src/firefly-flight.js` plans
 each flight once, and the browser's compositor plays it. Reduced
 motion hides them. Browser zoom changes how many cells fit, so `resizeMaze` keeps
 the shared walls and the round replays its decisions at the new size; zooming back
@@ -125,6 +129,22 @@ The lion's grass parts around the cursor and springs back behind it.
 `src/grass-brush.js` follows the pointer, and `applyBrush` in
 `src/grass-field.js` pushes the existing blade springs, so parted grass still
 collides with the lion. Reduced motion turns it off.
+
+## The lion and the cursor
+
+The lion spins slowly. When a mouse or pen moves within about a grid cell of it, it
+turns the shorter way round to face the cursor, within 46° sideways and 26° up or
+down. It aims from its eyes, so a line drawn from them on screen runs through the cursor. It drifts back to the spin when the cursor leaves or stays still for three
+seconds. Dragging takes over at once. After a throw, the lion notices a nearby
+cursor as soon as it has its balance, and turns to it while the last rock dies away. `src/emblem-gaze.js` holds the distances,
+speeds, and timing. Touch and reduced motion do not use it.
+
+`src/emblem-motion.js` simulates the lion as a rigid bronze casting. It trails the hand
+slightly while dragged. Once released, its path comes only from where it was, how it was
+moving, its measured moments of inertia, gravity on its low center of weight, and
+friction, so it falls and swings past upright before the slow spin returns. A sideways
+throw sets which way it spins from then on. The physics
+runs in small steps, so it moves the same on 60Hz and 144Hz displays.
 
 ## Performance
 
@@ -185,6 +205,7 @@ To regenerate individual assets:
 - `npm run generate:textures`: bake the procedural surface maps into WebP textures.
 - `npm run generate:branches`: bake the wooden limbs along the gutters' edges.
 - `npm run generate:engraving`: bake ካሌብ, scratched by hand into the back of the lion. It needs Noto Sans Ethiopic installed, so builds use the committed texture. `src/emblem-engraving.js` sets its place and size.
+- `npm run generate:cracks`: bake the hairline cracks. The script lists each path. The light inside them is drawn in `src/emblem-textures.js`; its strength by time of day is `cracks` in `src/emblem-lighting.js`. Reduced motion holds it steady.
 - `npm run generate:relief`: bake a soft dome for each flat segment of the optimized model, so light rolls over it.
 
 Production builds run collision generation, packing, texture generation, and

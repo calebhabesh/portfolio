@@ -4,7 +4,8 @@ import { daylightAt } from "./daylight.js";
 const color = (hex) => new THREE.Color(hex);
 const direction = (x, y, z) => new THREE.Vector3(x, y, z);
 
-// Each look changes only the light, never the lion's materials. Midday is the
+// Each look changes only the light, never the lion's materials. `cracks` is how
+// strongly the light held inside the lion shows. Midday is the
 // original studio lighting. `sun` and `sky` multiply the grass and soil colors.
 const LOOKS = {
   day: {
@@ -16,6 +17,7 @@ const LOOKS = {
     sunDirection: direction(-0.55, 0.72, 0.62),
     sun: new THREE.Color(1, 1, 1), sky: { light: new THREE.Color(1, 1, 1), dark: new THREE.Color(1, 1, 1) },
     shadow: new THREE.Vector2(0.05, -0.03),
+    cracks: 0.9,
   },
   // `near` is the side the low sun shines from.
   golden: {
@@ -28,6 +30,7 @@ const LOOKS = {
     sun: new THREE.Color(1.5, 0.98, 0.52),
     sky: { light: new THREE.Color(0.92, 0.76, 0.66), dark: new THREE.Color(0.82, 0.66, 0.58) },
     shadow: new THREE.Vector2(0.17, -0.06),
+    cracks: 1.2,
   },
   night: {
     exposure: { light: 0.98, dark: 0.92 },
@@ -39,6 +42,7 @@ const LOOKS = {
     sun: new THREE.Color(0.30, 0.48, 0.92),
     sky: { light: new THREE.Color(0.22, 0.33, 0.62), dark: new THREE.Color(0.17, 0.27, 0.52) },
     shadow: new THREE.Vector2(0.04, -0.03),
+    cracks: 1.7,
   },
 };
 const NAMES = Object.keys(LOOKS);
@@ -58,6 +62,8 @@ export function createEmblemLighting(scene, renderer) {
     uSkyLight: { value: new THREE.Color() },
     uShadowOffset: { value: new THREE.Vector2() },
   };
+  // Time in seconds, which the scene advances, and strength.
+  const crackLight = { value: new THREE.Vector2(0, 0) };
   const skyTint = new THREE.Color();
   let date = new Date();
   // 0 is the light theme and 1 the dark one; a switch eases between them.
@@ -106,10 +112,12 @@ export function createEmblemLighting(scene, renderer) {
     tint(uniforms.uSkyLight.value, (look) => skyTint.lerpColors(look.sky.light, look.sky.dark, darkness));
     blend(uniforms.uShadowOffset.value, (look) => look.shadow);
     uniforms.uShadowOffset.value.x -= 2 * sunset * LOOKS.golden.shadow.x;
+    crackLight.value.y = number((look) => look.cracks);
   }
 
   return {
     uniforms,
+    crackLight,
     get phase() { return phase; },
     setDate(next) { date = next; apply(); },
     setDarkness(next) { darkness = next; apply(); },
