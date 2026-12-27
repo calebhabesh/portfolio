@@ -15,7 +15,7 @@ import {
 } from "./emblem-textures.js";
 
 // Matches the ::view-transition duration in styles.css.
-const THEME_FADE_SECONDS = 0.45;
+const THEME_FADE_SECONDS = 0.2;
 const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
 // Render at 2x. Standard displays scale it down, which smooths the bevels and
 // grass while they move; high-density displays already need it. A device that

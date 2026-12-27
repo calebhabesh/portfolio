@@ -27,7 +27,9 @@ const SEARCH_FRAME_MS = 1000 / 30 - 2;
 const RUNNER_DELAY_MS = 260;
 const RUNNER_MS = 1700;
 const RUNNER_CELLS = 12;
-const EXPLORED_TINTS = 24;
+const EXPLORED_TINTS = 48;
+// Above 1, the tints leave green sooner: gold arrives 25% down, not halfway.
+const EXPLORED_TINT_EASE = 2.4;
 const FIREFLIES = 16;
 
 // Explored cells shift from green through gold to red as the maze descends.
@@ -35,7 +37,7 @@ const FIREFLIES = 16;
 export function exploredTints(stops, count = EXPLORED_TINTS) {
   const channels = stops.map(stop => [1, 3, 5].map(index => parseInt(stop.slice(index, index + 2), 16)));
   return Array.from({ length: count }, (_, index) => {
-    const position = index / (count - 1) * (stops.length - 1);
+    const position = (1 - (1 - index / (count - 1)) ** EXPLORED_TINT_EASE) * (stops.length - 1);
     const from = Math.min(stops.length - 2, Math.floor(position));
     return `#${channels[from].map((value, channel) => Math.round(value
       + (channels[from + 1][channel] - value) * (position - from)).toString(16).padStart(2, "0")).join("")}`;
@@ -652,9 +654,11 @@ export function initGutterMazes() {
     measureFrame = undefined;
     measure();
   };
-  const onRootChange = () => {
+  const onRootChange = records => {
     updateColors();
-    if (root.style.overflow === "hidden") syncMotion();
+    // A theme switch changes only colors, so skip measuring the page.
+    const themeOnly = records.every(record => record.attributeName === "data-theme");
+    if (themeOnly || root.style.overflow === "hidden") syncMotion();
     else onResize();
   };
   const observer = new MutationObserver(onRootChange);

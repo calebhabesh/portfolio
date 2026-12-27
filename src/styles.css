@@ -56,8 +56,8 @@
   --maze-wall-width: 2.4px;
   --maze-relief: rgba(35, 61, 58, 0.2);
   --maze-explored-start: #2f8a57;
-  --maze-explored-middle: #c08a1c;
-  --maze-explored-end: #b8432f;
+  --maze-explored-middle: #cf8208;
+  --maze-explored-end: #c22a1c;
   --maze-explored-opacity: 0.4;
   --maze-win-wall: rgba(29, 97, 65, 0.96);
   --maze-lose-wall: rgba(158, 68, 65, 0.95);
@@ -127,8 +127,8 @@
   --maze-spotlight: rgba(149, 195, 255, 0.17);
   --maze-relief: rgba(3, 9, 6, 0.62);
   --maze-explored-start: #4fb87a;
-  --maze-explored-middle: #e6b845;
-  --maze-explored-end: #e0604a;
+  --maze-explored-middle: #f5ae26;
+  --maze-explored-end: #ee4030;
   --maze-explored-opacity: 0.24;
   --maze-win-wall: rgba(168, 223, 183, 0.75);
   --maze-lose-wall: rgba(218, 138, 133, 0.72);
@@ -213,8 +213,20 @@ body {
 
 ::view-transition-old(root),
 ::view-transition-new(root) {
-  animation-duration: 450ms;
-  animation-timing-function: ease-in-out;
+  /* Ease out so the page visibly responds as soon as it is clicked. */
+  animation-duration: 200ms;
+  animation-timing-function: ease-out;
+}
+
+::view-transition-group(root) {
+  animation-duration: 200ms;
+}
+
+/* The lion's canvas keeps its transition, which only reveals it on load. */
+:root[data-theme-switching] :not(#emblem-canvas),
+:root[data-theme-switching] *::before,
+:root[data-theme-switching] *::after {
+  transition: none !important;
 }
 
 /* Leave the live lion out of the crossfade: a frozen copy fading over it would
@@ -1133,10 +1145,14 @@ canvas:focus-visible {
 }
 
 @media (prefers-reduced-motion: no-preference) {
-  .site-header {
-    /* A stationary header gives reload scroll restoration a stable anchor. */
-    --enter-y: 0px;
-    animation: content-rise-in 400ms var(--ease-out) 40ms both;
+  /* The header only fades, name first and then the buttons. Holding it still
+     gives reload scroll restoration a stable anchor. */
+  .site-header .brand {
+    animation: content-fade-in 400ms var(--ease-out) 40ms backwards;
+  }
+
+  .site-header .header-nav {
+    animation: content-fade-in 400ms var(--ease-out) 180ms backwards;
   }
 
   .hero-copy {
@@ -1426,7 +1442,7 @@ canvas:focus-visible {
 
 .project-card-animate[data-card-reveal="pending"].is-visible .project-comet-card {
   will-change: transform, opacity;
-  animation: project-fly-in 500ms var(--ease-out) calc(var(--reveal-delay, 0ms) + 800ms) both;
+  animation: project-fly-in 510ms var(--ease-out) 220ms both;
 }
 
 /* Keep the entrance layer and coordinate system stable so text is not
@@ -1695,8 +1711,9 @@ body:has(.project-dialog-overlay) .project-hover-background {
   stroke-dashoffset: 0;
 }
 
-/* Draw each cross one stroke at a time, going clockwise (0–640ms).
-   Trace the outline (650–800ms), then slide in the card (800–1300ms).
+/* Draw each cross one stroke at a time, left to right and top to
+   bottom (0–400ms), then connect them with the outline (400–560ms). The card slides in meanwhile (220–730ms),
+   so its content never waits for the whole frame.
    The guides stay in the grid's coordinate system while only the card slides. */
 @media (prefers-reduced-motion: no-preference) {
   .project-frame-guides {
@@ -1711,12 +1728,34 @@ body:has(.project-dialog-overlay) .project-hover-background {
   }
 
   .project-card-animate[data-card-reveal="pending"].is-visible .project-frame-corner path {
-    animation: project-cross-draw var(--stroke-time) linear calc(var(--reveal-delay, 0ms) + var(--corner-delay) + var(--stroke-delay, 0ms)) both;
+    animation: project-cross-draw var(--stroke-time) linear calc(var(--corner-delay) + var(--stroke-delay, 0ms)) both;
   }
 
   .project-card-animate[data-card-reveal="pending"].is-visible .project-frame-outline rect {
-    animation: project-outline-draw 150ms linear calc(var(--reveal-delay, 0ms) + 650ms) both;
+    animation: project-outline-draw 160ms linear 400ms both;
   }
+}
+
+/* The portrait's crosses draw in step with the first cards', then its edges
+   appear between them. main.js starts both together; without it, they just play. */
+@media (prefers-reduced-motion: no-preference) {
+  .headshot-frame .project-frame-corner path {
+    stroke-dasharray: 1;
+    animation: project-cross-draw var(--stroke-time) linear calc(var(--corner-delay) + var(--stroke-delay, 0ms)) both;
+  }
+
+  .headshot-frame .project-frame-guides::before {
+    animation: portrait-edges-in 160ms ease-out 400ms backwards;
+  }
+
+  :root[data-entrance-gate] .headshot-frame:not(.is-visible) .project-frame-corner path,
+  :root[data-entrance-gate] .headshot-frame:not(.is-visible) .project-frame-guides::before {
+    animation-play-state: paused;
+  }
+}
+
+@keyframes portrait-edges-in {
+  from { opacity: 0; }
 }
 
 @keyframes project-cross-draw {
@@ -1748,19 +1787,19 @@ body:has(.project-dialog-overlay) .project-hover-background {
 }
 
 .project-frame-corner--top-right {
-  --corner-delay: 160ms;
+  --corner-delay: 100ms;
   top: 0;
   left: 100%;
 }
 
 .project-frame-corner--bottom-left {
-  --corner-delay: 480ms;
+  --corner-delay: 200ms;
   top: 100%;
   left: 0;
 }
 
 .project-frame-corner--bottom-right {
-  --corner-delay: 320ms;
+  --corner-delay: 300ms;
   top: 100%;
   left: 100%;
 }

@@ -121,29 +121,30 @@ try {
     }, time);
     const start = await sample(0);
     // One pencil: strokes finish in order, and at most one is under way.
-    const strokesAt = state => state.crossProgress.flatMap(({ vertical, horizontal }) => [...vertical, ...horizontal]);
-    for (let time = 5; time < 640; time += 15) {
+    // The markup lists corners clockwise; they draw left to right, top to bottom.
+    const drawOrder = [0, 1, 3, 2];
+    const strokesAt = state => drawOrder.map(index => state.crossProgress[index]).flatMap(({ vertical, horizontal }) => [...vertical, ...horizontal]);
+    for (let time = 5; time < 400; time += 9) {
       const state = await sample(time), strokes = strokesAt(state);
       const drawing = strokes.findIndex(progress => progress > 0);
       assert.ok(drawing === -1 || strokes.slice(drawing + 1).every(progress => progress === 1),
-        `Crosses must draw one stroke at a time, vertical first and clockwise (${time}ms).`);
-      const corner = Math.floor(time / 160);
+        `Crosses must draw one stroke at a time, vertical first, left to right and top to bottom (${time}ms).`);
+      const step = Math.floor(time / 100);
       assert.ok(state.crossProgress.every(({ vertical, horizontal }, index) => vertical.length && horizontal.length
-        && (index === corner || [...vertical, ...horizontal].every(progress => progress === (index < corner ? 0 : 1)))),
+        && (drawOrder.indexOf(index) === step || [...vertical, ...horizontal].every(progress => progress === (drawOrder.indexOf(index) < step ? 0 : 1)))),
         'Each cross must finish before the next begins.');
       assert.equal(state.outlineProgress, 1, 'The outline must wait for all four crosses.');
-      assert.equal(state.opacity, 0, 'The card must wait for the frame.');
+      if (time <= 200) assert.equal(state.opacity, 0, 'The first two crosses must lead the card in.');
     }
-    const outline = await sample(725);
+    const outline = await sample(460);
     assert.ok(outline.crossProgress.every(strokes => [...strokes.vertical, ...strokes.horizontal].every(progress => progress === 0)), 'Crosses must finish before the outline.');
     assert.ok(outline.outlineProgress > 0 && outline.outlineProgress < 1, 'The outline should trace between the finished crosses.');
-    assert.equal(outline.opacity, 0, 'The card must remain hidden until the outline finishes.');
-    const slide = await sample(925);
-    assert.equal(slide.outlineProgress, 0);
-    assert.ok(slide.opacity > 0 && slide.opacity < 1 && slide.x < 0, 'The card should retain its left entrance after the frame finishes.');
+    assert.equal((await sample(565)).outlineProgress, 0, 'The outline should finish before the card settles.');
+    const slide = await sample(290);
+    assert.ok(slide.opacity > 0 && slide.opacity < 1 && slide.x < 0, 'The card should slide in from the left while the frame is drawn.');
     assert.deepEqual(slide.frame, start.frame, 'The frame must not slide with the card.');
     assert.deepEqual(slide.corners, start.corners, 'Crosses must stay fixed on their vertices throughout the reveal.');
-    const end = await sample(1300);
+    const end = await sample(750);
     assert.equal(end.opacity, 1);
     assert.equal(end.x, 0);
     // Focusing a control skips the reveal, including its delayed slide.
@@ -155,6 +156,35 @@ try {
     await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
     assert.equal(await page.locator('.project-comet-card').evaluateAll(cards => cards.some(card => getComputedStyle(card).opacity !== '1')), false,
       'Changing to reduced motion must immediately reveal even below-fold cards.');
+    await page.close();
+  }
+
+  // The portrait and every initially visible card start drawing in one frame.
+  // Corner delays are shared, so equal clocks keep every corner in step.
+  for (const width of [1440, 390]) {
+    const page = await browser.newPage({ viewport: { width, height: 1400 } });
+    await page.addInitScript(() => {
+      window.cardClocks = {};
+      document.addEventListener("animationstart", event => {
+        const card = event.target.closest(".project-card-animate");
+        if (!card || event.animationName !== "project-cross-draw") return;
+        window.cardClocks[card.dataset.cardIndex] ??= event.target.getAnimations()[0].startTime;
+      });
+    });
+    await page.goto(baseUrl, { waitUntil: "domcontentloaded" });
+    await page.waitForFunction(() => window.cardClocks[0] !== undefined);
+    await page.waitForTimeout(500);
+    const { cards, portrait } = await page.evaluate(() => ({
+      cards: window.cardClocks,
+      // The portrait waits paused, so read its clocks once they are running.
+      portrait: [...document.querySelectorAll(".headshot-frame .project-frame-corner path")].map(path => path.getAnimations()[0]?.startTime),
+    }));
+    assert.ok(portrait.length && portrait.every(Number.isFinite), "The portrait's crosses must draw in.");
+    for (const [index, clock] of Object.entries(cards)) for (const start of portrait) {
+      assert.ok(Number.isFinite(clock) && Math.abs(clock - start) < 17,
+        `Card ${index} drew ${(clock - start).toFixed(0)} ms from the portrait at ${width}px.`);
+    }
+    console.log(`${width}px: portrait in step with ${Object.keys(cards).length} card(s)`);
     await page.close();
   }
 
@@ -207,7 +237,7 @@ try {
       if (event.animationName === "project-fly-in" && Number(event.target.closest('.project-card-animate')?.dataset.cardIndex) < 2) {
         window.initialCardAnimations++;
       }
-      if (event.animationName === "content-rise-in") {
+      if (["content-rise-in", "content-fade-in"].includes(event.animationName)) {
         window.contentEntrances.push(event.target.className);
       }
     });
@@ -228,7 +258,8 @@ try {
   assert.equal(await loadingPage.evaluate(() => window.initialCardAnimations), 2,
     "Each initially visible card should animate once.");
   assert.ok(await loadingPage.evaluate(() =>
-    window.contentEntrances.some((name) => name.includes('site-header'))
+    window.contentEntrances.some((name) => name.startsWith('brand'))
+      && window.contentEntrances.includes('header-nav')
       && window.contentEntrances.some((name) => name.includes('hero-copy'))),
     "The header and hero copy should enter on page load.");
   assert.equal(await loadingPage.locator('.site-footer').getAttribute('data-content-reveal'), 'pending');

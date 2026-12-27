@@ -120,13 +120,24 @@ applyTheme(selectedTheme);
 
 // Crossfade the whole page, canvases included, so every surface changes
 // together. The theme attribute lags a frame behind selectedTheme here.
+let themeTransition;
 function switchTheme(theme, persist = false) {
   selectedTheme = theme;
   if (!document.startViewTransition || window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
     applyTheme(theme, persist);
     return;
   }
-  const transition = document.startViewTransition(() => applyTheme(theme, persist));
+  const transition = document.startViewTransition(() => {
+    // The crossfade already covers every color. Without this, each element's
+    // own color transition also runs, repainting the page beneath the fade.
+    root.dataset.themeSwitching = "";
+    applyTheme(theme, persist);
+  });
+  themeTransition = transition;
+  transition.finished.finally(() => {
+    // A newer switch may already be running and still needs the attribute.
+    if (themeTransition === transition) delete root.dataset.themeSwitching;
+  });
   // A quick second click or a hidden tab skips the fade; the theme still applies.
   transition.ready.catch(() => {});
 }
@@ -333,8 +344,8 @@ if (projectsScrollArrow && projectsSection) {
   measureProjectsScrollCue();
 }
 
-// Reveal visible cards in document order; each new viewport batch gets a
-// fresh stagger so below-fold content never waits for a page-wide delay.
+// Cards that come into view together draw together, and the first ones draw
+// in step with the portrait.
 const revealTargets = [...document.querySelectorAll(entranceSelector)];
 const cardMotionPreference = window.matchMedia("(prefers-reduced-motion: reduce)");
 revealTargets.forEach((card) => {
@@ -357,16 +368,16 @@ const revealObserver = new IntersectionObserver((entries) => {
     const visibleCards = revealTargets.filter((card) => {
       if (!intersecting.has(card) || !card.isConnected || card.hidden || card.dataset.searchMatch === "false" || card.classList.contains("is-visible")) return false;
       const bounds = card.getBoundingClientRect();
-      return bounds.top < window.innerHeight - 30 && bounds.bottom > 0;
+      return bounds.top < window.innerHeight && bounds.bottom > 0;
     });
-    visibleCards.forEach((card, order) => {
-      card.style.setProperty("--reveal-delay", `${order * 60}ms`);
+    visibleCards.forEach((card) => {
       card.classList.add("is-visible");
       revealObserver.unobserve(card);
     });
   });
-}, { threshold: 0.08, rootMargin: "0px 0px -30px 0px" });
+}, { threshold: 0 });
 revealTargets.forEach((card) => revealObserver.observe(card));
+projectEntranceReady.then(() => document.querySelector(".headshot-frame")?.classList.add("is-visible"));
 
 // Keyboard navigation should never land on an invisible control.
 document.addEventListener("focusin", (event) => {

@@ -19,7 +19,7 @@ let browser;
 async function settleStartup(page) {
   await page.locator('#projects-root[data-interactive="true"]').waitFor();
   await page.evaluate(() => document.fonts.ready);
-  await page.waitForFunction(() => ![...document.querySelectorAll(".site-header, .hero-copy, .section-header")]
+  await page.waitForFunction(() => ![...document.querySelectorAll(".brand, .header-nav, .hero-copy, .section-header")]
     .some(element => element.getAnimations().some(animation => animation.playState === "running")));
   await page.evaluate(() => new Promise(resolve => {
     let remaining = 5;

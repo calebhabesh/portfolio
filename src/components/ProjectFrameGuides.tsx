@@ -2,7 +2,7 @@ import React from "react";
 
 type Stroke = { d: string; width: number; opacity: number; axis: "vertical" | "horizontal" };
 // How long one cross takes to draw. Must match the corner delays in styles.css.
-const CROSS_MS = 160;
+const CROSS_MS = 100;
 type Habit = "retrace" | "double" | "return" | "scratch";
 
 const positions = ["top-left", "top-right", "bottom-right", "bottom-left"];
