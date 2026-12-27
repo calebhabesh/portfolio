@@ -98,7 +98,7 @@ and the distinction between source, recorded demos, and live applications.
 ## Gutter mazes
 
 Two A* searches race down the side gutters on wide screens, with no interaction.
-The outer edges are acacia limbs, baked with bark, knots, thorns, and shadows by
+The outer edges are acacia limbs, baked with bark, knots, thorns, leaves, and shadows by
 `scripts/generate-gutter-branches.mjs` and placed by `src/gutter-branches.js`.
 When one side wins, a green run crosses its route and up to 16 fireflies lift off
 behind it, starting only from cells in view. The fireflies go out one by one before the flash ends. Then the old walls clear and

@@ -762,8 +762,9 @@ export function applyTriplanarShader(material, textures, albedoTexture, scale = 
 
     // Something inside is still alive: gold light held in by the cracks. Slow
     // surges course from each crack's origin to its tip with a finer flicker
-    // riding on them. It burns brightest at the bottom, climbs the walls, and
-    // spills a little over the metal beside the opening.
+    // riding on them, but it never goes out. It burns brightest at the bottom.
+    // Most cracks are too narrow to see far into, so it climbs their walls,
+    // leaving the edges dark, and spills over the metal beside the opening.
     shader.fragmentShader = shader.fragmentShader.replace(
       "#include <emissivemap_fragment>",
       `#include <emissivemap_fragment>
@@ -771,11 +772,11 @@ export function applyTriplanarShader(material, textures, albedoTexture, scale = 
       float phase = dot(vTriPos.xy, vec2(2.1, 3.7));
       float surge = pow(0.5 + 0.5 * sin(crackGlow.x * 6.5 - uCrackLight.x * 1.15 + phase), 3.0);
       float flicker = 0.5 + 0.5 * sin(crackGlow.x * 21.0 - uCrackLight.x * 2.6 - phase * 2.0);
-      float energy = 0.24 + surge * (0.66 + 0.28 * flicker);
-      float buried = smoothstep(0.010, 0.062, crackDepth);
+      float energy = 0.36 + surge * (0.60 + 0.26 * flicker);
+      float buried = mix(0.03, 1.0, smoothstep(0.006, 0.038, crackDepth));
       totalEmissiveRadiance += uCrackLight.y * energy * (
-        mix(vec3(1.0, 0.42, 0.04), vec3(1.0, 0.62, 0.10), surge) * 2.0 * cracked * buried
-        + vec3(1.0, 0.50, 0.09) * 0.26 * crackGlow.y * crackGlow.y * (1.0 - cracked));`
+        mix(vec3(1.0, 0.45, 0.04), vec3(1.0, 0.60, 0.09), surge) * 2.0 * cracked * buried
+        + vec3(1.0, 0.56, 0.10) * 0.34 * crackGlow.y * crackGlow.y * (1.0 - cracked));`
     );
   };
 }

@@ -1,6 +1,7 @@
 // Bakes the page-tall acacia limbs along the outer edges of the gutter mazes.
 // Each is modeled as a height field with bark, knots, stubs, and thorns, then
-// lit from the upper left. The top and bottom join, so a limb can repeat.
+// lit from the upper left. A few leafy sprigs are drawn over the lit wood. The
+// top and bottom join, so a limb can repeat.
 import { mkdir } from "node:fs/promises";
 import sharp from "sharp";
 import { BRANCH_ART } from "../src/gutter-branch-art.js";
@@ -154,7 +155,99 @@ function growSides(field, parent, spots, random, seed, repeats = [0]) {
   }
 }
 
-async function save(field, name, shadow) {
+// Where the leaves grow, as fractions of a limb's length. The gaps are uneven on
+// purpose. Keep sprigs off the ends, where the artwork repeats.
+const SPRIGS = [
+  [{ at: 0.09, side: 1, fronds: 4, size: 22 }, { at: 0.36, side: -1, fronds: 5, size: 25, pods: 2 },
+    { at: 0.42, side: 1, fronds: 2, size: 14 }, { at: 0.67, side: 1, fronds: 3, size: 19 }, { at: 0.91, side: -1, fronds: 2, size: 17 }],
+  [{ at: 0.17, side: -1, fronds: 3, size: 20 }, { at: 0.5, side: 1, fronds: 5, size: 25, pods: 1 },
+    { at: 0.56, side: -1, fronds: 2, size: 15 }, { at: 0.83, side: -1, fronds: 4, size: 22 }],
+];
+// Dry olives near the lion's grass, away from the maze's own greens.
+const LEAF_TONES = [[88, 98, 50], [108, 114, 58], [126, 128, 66], [146, 142, 78], [166, 148, 84]];
+
+// Feathery acacia leaves: pairs of tiny leaflets along a curved stem. Returns
+// SVG in CSS pixels, and stamps the woody spur each sprig grows from.
+function growSprigs(field, parent, sprigs, random, seed) {
+  const between = (low, high) => mix(low, high, random());
+  const at = ({ x, y }) => `${x.toFixed(2)} ${y.toFixed(2)}`;
+  const tone = (index, light) => `rgb(${LEAF_TONES[clamp(index, 0, 4)].map(value => Math.round(value * light)).join()})`;
+  const frond = (x, y, angle, length) => {
+    const bend = between(-0.7, 0.7), pairs = Math.round(length / 2.1), base = Math.floor(random() * 3);
+    let point = { x, y }, stem = `M${at(point)}`, leaflets = "";
+    for (let pair = 1; pair <= pairs; pair++) {
+      const t = pair / pairs, heading = angle + bend * t;
+      point = { x: point.x + Math.cos(heading) * length / pairs, y: point.y + Math.sin(heading) * length / pairs };
+      stem += `L${at(point)}`;
+      if (t < 0.16) continue;
+      const size = (1.6 + Math.sin(Math.PI * Math.min(1, t * 0.86 + 0.08)) * 2.5) * between(0.85, 1.12);
+      for (const side of [-1, 1]) {
+        if (random() < 0.05) continue; // A few leaflets have dropped.
+        const lean = heading + side * between(0.95, 1.25);
+        const tip = { x: point.x + Math.cos(lean) * size, y: point.y + Math.sin(lean) * size };
+        // Leaflets tilted toward the upper left catch the sun.
+        const light = 0.96 + 0.2 * (-Math.cos(lean) * 0.52 - Math.sin(lean) * 0.62) + between(-0.07, 0.07);
+        const belly = lean + Math.PI / 2, wide = 1.7;
+        const middle = { x: mix(point.x, tip.x, 0.55), y: mix(point.y, tip.y, 0.55) };
+        const bulge = sign => at({ x: middle.x + Math.cos(belly) * wide * sign, y: middle.y + Math.sin(belly) * wide * sign });
+        leaflets += `<path d="M${at(point)}Q${bulge(1)} ${at(tip)}Q${bulge(-1)} ${at(point)}Z" fill="${tone(base + (random() < 0.25 ? 1 : 0) + (t > 0.85 ? 1 : 0), light)}"/>`;
+      }
+    }
+    return `<path d="${stem}" fill="none" stroke="rgb(112,98,54)" stroke-width=".65"/>${leaflets}`;
+  };
+  // The dry, curved seed pods of an acacia, pinched between seeds.
+  const pod = (x, y, side, length) => {
+    const steps = 44, turn = side * between(1.3, 2), start = Math.PI / 2 - side * 0.45;
+    let point = { x, y }, dark = "", body = "", shine = "";
+    for (let step = 0; step <= steps; step++) {
+      const t = step / steps, heading = start + turn * t;
+      point = { x: point.x + Math.cos(heading) * length / steps, y: point.y + Math.sin(heading) * length / steps };
+      const seeds = 0.5 + 0.5 * Math.cos(t * Math.PI * 12);
+      const radius = (0.95 + seeds * 0.4) * smooth(0, 0.14, t) * smooth(1.06, 0.84, t) + 0.3;
+      const dot = (shift, size, color) => `<circle cx="${(point.x + shift).toFixed(2)}" cy="${(point.y + shift).toFixed(2)}" r="${size.toFixed(2)}" fill="rgb(${color.map(Math.round).join()})"/>`;
+      dark += dot(0.15, radius + 0.25, [70, 42, 25]);
+      body += dot(0, radius, [140, 90, 52].map(value => value * (0.88 + seeds * 0.16)));
+      shine += dot(-0.3, radius * 0.42, [178, 130, 82]);
+    }
+    return dark + body + shine;
+  };
+  return sprigs.map(({ at: position, side, fronds, size, pods = 0 }, index) => {
+    const s = position * field.height, here = parent(s);
+    const outward = side > 0 ? 0 : Math.PI, rise = angle => outward - side * angle;
+    const length = size * 0.5 * S;
+    const spur = taperedBranch(here.x + side * here.r * 0.6, s, rise(between(0.35, 0.75)), length, 2 * S, 0.8 * S, random, 0.6);
+    stampBranch(field, { at: spur, length, seed: seed + index * 17 });
+    const place = amount => { const { x, y } = spur(length * amount); return [x / S, y / S]; };
+    const leaves = Array.from({ length: fronds }, (_, leaf) => {
+      const spread = fronds > 1 ? leaf / (fronds - 1) : 0.5;
+      return frond(...place(mix(1, 0.5, Math.abs(spread - 0.5) * 2)), rise(mix(-0.8, 1.45, spread) + between(-0.2, 0.2)), size * between(0.72, 1.08));
+    });
+    const hanging = Array.from({ length: pods }, (_, index) => {
+      const [x, y] = place(index ? 0.45 : 0.9);
+      return pod(x, y, side, between(21, 25) - index * 6);
+    });
+    return [...leaves, ...hanging].join("");
+  }).join("");
+}
+
+// Lay the leaves over the lit wood, with their shadow on the bark.
+async function addLeaves(data, width, height, art) {
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width / 2} ${height / 2}">${art}</svg>`;
+  const leaves = await sharp(Buffer.from(svg)).ensureAlpha().raw().toBuffer();
+  const cover = await sharp(Buffer.from(svg)).ensureAlpha().extractChannel(3).blur(1.6).raw().toBuffer();
+  for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) {
+    const index = (y * width + x) * 4;
+    const leaf = leaves[index + 3] / 255, wood = data[index + 3] / 255 * (1 - leaf), alpha = leaf + wood;
+    if (!alpha) continue;
+    const shade = x >= 3 && y >= 4 ? 1 - cover[(y - 4) * width + x - 3] / 255 * 0.5 : 1;
+    for (let channel = 0; channel < 3; channel++) {
+      data[index + channel] = Math.round((leaves[index + channel] * leaf + data[index + channel] * shade * wood) / alpha);
+    }
+    data[index + 3] = Math.round(alpha * 255);
+  }
+}
+
+async function save(field, name, shadow, leaves) {
   const { width, height, relief, color } = field;
   const at = (x, y) => {
     const row = (y + height) % height;
@@ -199,6 +292,7 @@ async function save(field, name, shadow) {
   }
   const { data, info } = await sharp(pixels, { raw: { width, height, channels: 4 } })
     .resize(width / OVERSAMPLE, height / OVERSAMPLE, { kernel: "lanczos3" }).raw().toBuffer({ resolveWithObject: true });
+  await addLeaves(data, info.width, info.height, leaves);
   castShadow(data, info.width, info.height, shadow);
   await sharp(data, { raw: { width: info.width, height: info.height, channels: 4 } })
     .webp({ quality: 82, alphaQuality: 90, effort: 6 }).toFile(new URL(name, output).pathname);
@@ -252,7 +346,8 @@ async function limb(variant) {
   const spots = Array.from({ length: limbCells * 1.35 | 0 }, (_, index, { length } = { length: limbCells * 1.35 | 0 }) => ({
     s: (index + random() * 0.8) / length * height, side: random() < 0.5 ? -1 : 1, kind: kinds[index % kinds.length] }));
   growSides(field, at, spots, random, 700 + variant * 90, [0, -height, height]);
-  await save(field, `limb-${variant}.webp`, [3, 4]);
+  const leaves = growSprigs(field, at, SPRIGS[variant], seeded(4200 + variant * 31), 1500 + variant * 90);
+  await save(field, `limb-${variant}.webp`, [3, 4], leaves);
 }
 
 await mkdir(output, { recursive: true });

@@ -22,6 +22,8 @@
 :root {
   color-scheme: light;
   --paper: #f7f6f2;
+  /* Creases only darken a card, which costs the light theme's dark text contrast. */
+  --crease-strength: 0.74;
   --paper-raised: #ffffff;
   --ink: #161f1b;
   --ink-soft: #38423d;
@@ -97,6 +99,7 @@
 :root[data-theme="dark"] {
   color-scheme: dark;
   --paper: #121b16;
+  --crease-strength: 0.88;
   --paper-raised: #18201b;
   --ink: #f1eee5;
   --ink-soft: #d3dace;
@@ -843,7 +846,8 @@ canvas:focus-visible {
 }
 
 .headshot-frame {
-  --cross-size: min(15px, var(--grid-unit));
+  --cross-size: min(20px, var(--grid-unit));
+  --pencil-body: 0.85;
   position: relative;
   flex-shrink: 0;
   width: var(--hero-avatar-size);
@@ -1422,7 +1426,7 @@ canvas:focus-visible {
 
 .project-card-animate[data-card-reveal="pending"].is-visible .project-comet-card {
   will-change: transform, opacity;
-  animation: project-fly-in 500ms var(--ease-out) calc(var(--reveal-delay, 0ms) + 500ms) both;
+  animation: project-fly-in 500ms var(--ease-out) calc(var(--reveal-delay, 0ms) + 800ms) both;
 }
 
 /* Keep the entrance layer and coordinate system stable so text is not
@@ -1508,8 +1512,8 @@ canvas:focus-visible {
 }
 
 [data-project-tone="clay"] {
-  --surface-top: #ffb095;
-  --surface-bottom: #fa916f;
+  --surface-top: #ffb49b;
+  --surface-bottom: #fa9777;
   --project-accent: #451512;
 }
 
@@ -1520,8 +1524,8 @@ canvas:focus-visible {
 }
 
 [data-project-tone="lilac"] {
-  --surface-top: #d5aafd;
-  --surface-bottom: #c289ef;
+  --surface-top: #f0deff;
+  --surface-bottom: #e3c6fc;
   --project-accent: #30183e;
 }
 
@@ -1532,67 +1536,69 @@ canvas:focus-visible {
 }
 
 [data-project-tone="orange"] {
-  --surface-top: #ffc078;
-  --surface-bottom: #f9a348;
+  --surface-top: #ffc17b;
+  --surface-bottom: #f9a54b;
   --project-accent: #45280e;
 }
 
 [data-project-tone="rose"] {
-  --surface-top: #ffafd3;
-  --surface-bottom: #f589b8;
+  --surface-top: #ffbedb;
+  --surface-bottom: #f79fc5;
   --project-accent: #45152f;
 }
 
 :root[data-theme="dark"] [data-project-tone="sage"] {
-  --surface-top: #126532;
-  --surface-bottom: #0e5028;
+  --surface-top: #0c4522;
+  --surface-bottom: #0a371b;
   --project-accent: #bce9ba;
 }
 
 :root[data-theme="dark"] [data-project-tone="slate"] {
-  --surface-top: #075885;
-  --surface-bottom: #064467;
+  --surface-top: #053f60;
+  --surface-bottom: #04314a;
   --project-accent: #bce4fa;
 }
 
 :root[data-theme="dark"] [data-project-tone="clay"] {
-  --surface-top: #841f34;
-  --surface-bottom: #631828;
+  --surface-top: #661828;
+  --surface-bottom: #4d131f;
   --project-accent: #f4c4b9;
 }
 
 :root[data-theme="dark"] [data-project-tone="ochre"] {
-  --surface-top: #725404;
-  --surface-bottom: #584104;
+  --surface-top: #584103;
+  --surface-bottom: #443203;
   --project-accent: #f5e096;
 }
 
 :root[data-theme="dark"] [data-project-tone="lilac"] {
-  --surface-top: #5d2d7e;
-  --surface-bottom: #47235f;
+  --surface-top: #51276d;
+  --surface-bottom: #3e1e53;
   --project-accent: #e2c5f4;
 }
 
 :root[data-theme="dark"] [data-project-tone="teal"] {
-  --surface-top: #0b6b5f;
-  --surface-bottom: #09534a;
+  --surface-top: #043a32;
+  --surface-bottom: #032a25;
   --project-accent: #b5e8dd;
 }
 
 :root[data-theme="dark"] [data-project-tone="orange"] {
-  --surface-top: #874307;
-  --surface-bottom: #683305;
+  --surface-top: #5f2f05;
+  --surface-bottom: #492404;
   --project-accent: #f7d1a6;
 }
 
 :root[data-theme="dark"] [data-project-tone="rose"] {
-  --surface-top: #7b1f53;
-  --surface-bottom: #5e1840;
+  --surface-top: #6d1c4a;
+  --surface-bottom: #531539;
   --project-accent: #f5c2df;
 }
 
 [data-project-tone] {
   --muted: var(--ink-soft);
+  /* Subtitles and dates. Weight and size set them apart, so they stay readable. */
+  --ink-quiet: color-mix(in srgb, var(--ink) 94%, #808080);
   --green: var(--project-accent);
   --surface-glow: color-mix(in srgb, var(--project-accent) 6%, transparent);
   --project-hover-bg: color-mix(in srgb, var(--project-accent) 24%, transparent);
@@ -1669,15 +1675,17 @@ body:has(.project-dialog-overlay) .project-hover-background {
   border: 1px solid var(--line-strong);
 }
 
-.project-frame .project-frame-guides .project-frame-corner::before {
-  display: none;
-}
-
 .project-frame-corner > svg {
   display: block;
   width: 100%;
   height: 100%;
+  overflow: visible;
   stroke: currentColor;
+  /* Let the paper's tooth break up the pencil, without losing the line. */
+  mask-image: url("./assets/pencil-grain.svg"), linear-gradient(rgb(0 0 0 / var(--pencil-body, 0.65)) 0 0);
+  mask-size: 48px 48px, auto;
+  mask-mode: luminance, alpha;
+  mask-composite: add;
 }
 
 /* Keep the final stroke rasterization identical when the reveal settles. */
@@ -1687,8 +1695,8 @@ body:has(.project-dialog-overlay) .project-hover-background {
   stroke-dashoffset: 0;
 }
 
-/* Draw each cross vertically then horizontally, going clockwise (0–320ms).
-   Trace the outline (340–500ms), then slide in the card (500–1000ms).
+/* Draw each cross one stroke at a time, going clockwise (0–640ms).
+   Trace the outline (650–800ms), then slide in the card (800–1300ms).
    The guides stay in the grid's coordinate system while only the card slides. */
 @media (prefers-reduced-motion: no-preference) {
   .project-frame-guides {
@@ -1703,16 +1711,12 @@ body:has(.project-dialog-overlay) .project-hover-background {
   }
 
   .project-card-animate[data-card-reveal="pending"].is-visible .project-frame-corner path {
-    animation: project-cross-draw 40ms linear calc(var(--reveal-delay, 0ms) + var(--corner-delay) + var(--stroke-delay, 0ms)) both;
+    animation: project-cross-draw var(--stroke-time) linear calc(var(--reveal-delay, 0ms) + var(--corner-delay) + var(--stroke-delay, 0ms)) both;
   }
 
   .project-card-animate[data-card-reveal="pending"].is-visible .project-frame-outline rect {
-    animation: project-outline-draw 160ms linear calc(var(--reveal-delay, 0ms) + 340ms) both;
+    animation: project-outline-draw 150ms linear calc(var(--reveal-delay, 0ms) + 650ms) both;
   }
-}
-
-.project-cross-stroke--horizontal {
-  --stroke-delay: 40ms;
 }
 
 @keyframes project-cross-draw {
@@ -1730,20 +1734,11 @@ body:has(.project-dialog-overlay) .project-hover-background {
 }
 
 .project-frame-corner {
-  --cross-mark: url("./assets/blueprint-cross-a.svg");
   position: absolute;
   width: var(--cross-size, 13px);
   height: var(--cross-size, 13px);
   color: color-mix(in srgb, var(--ink-soft) 85%, transparent);
   transform: translate(-50%, -50%);
-}
-
-.project-frame-corner::before {
-  content: "";
-  position: absolute;
-  inset: 0;
-  background: currentColor;
-  mask: var(--cross-mark) center / contain no-repeat;
 }
 
 .project-frame-corner--top-left {
@@ -1753,40 +1748,21 @@ body:has(.project-dialog-overlay) .project-hover-background {
 }
 
 .project-frame-corner--top-right {
-  --corner-delay: 80ms;
-  --cross-mark: url("./assets/blueprint-cross-b.svg");
+  --corner-delay: 160ms;
   top: 0;
   left: 100%;
 }
 
 .project-frame-corner--bottom-left {
-  --corner-delay: 240ms;
-  --cross-mark: url("./assets/blueprint-cross-c.svg");
+  --corner-delay: 480ms;
   top: 100%;
   left: 0;
 }
 
 .project-frame-corner--bottom-right {
-  --corner-delay: 160ms;
-  --cross-mark: url("./assets/blueprint-cross-d.svg");
+  --corner-delay: 320ms;
   top: 100%;
   left: 100%;
-}
-
-.project-frame-corner[data-cross-variant="a"] {
-  --cross-mark: url("./assets/blueprint-cross-a.svg");
-}
-
-.project-frame-corner[data-cross-variant="b"] {
-  --cross-mark: url("./assets/blueprint-cross-b.svg");
-}
-
-.project-frame-corner[data-cross-variant="c"] {
-  --cross-mark: url("./assets/blueprint-cross-c.svg");
-}
-
-.project-frame-corner[data-cross-variant="d"] {
-  --cross-mark: url("./assets/blueprint-cross-d.svg");
 }
 
 .project-comet-card {
@@ -1906,7 +1882,7 @@ body:has(.project-dialog-overlay) .project-hover-background {
   z-index: -1;
   border-radius: inherit;
   background: center / 100% 100% no-repeat;
-  opacity: 0.62;
+  opacity: var(--crease-strength);
   pointer-events: none;
 }
 
@@ -2511,7 +2487,7 @@ body:has(.project-dialog-overlay) .project-hover-background {
   line-height: 1.35;
   text-box-trim: trim-both;
   text-box-edge: cap alphabetic;
-  color: color-mix(in srgb, var(--ink) 75%, #808080);
+  color: var(--ink-quiet);
 }
 
 /* The resume descriptor is a subtitle beneath the name. The separator stays
@@ -2532,7 +2508,7 @@ body:has(.project-dialog-overlay) .project-hover-background {
   font-weight: 600;
   letter-spacing: 0;
   line-height: 1.35;
-  color: color-mix(in srgb, var(--ink) 75%, #808080);
+  color: var(--ink-quiet);
 }
 
 .project-box-title button:hover {
@@ -2651,7 +2627,7 @@ body:has(.project-dialog-overlay) .project-hover-background {
 }
 
 .project-box-dates {
-  color: color-mix(in srgb, var(--ink) 75%, #808080);
+  color: var(--ink-quiet);
 }
 
 .project-box-summary {

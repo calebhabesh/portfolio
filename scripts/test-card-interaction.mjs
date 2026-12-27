@@ -120,30 +120,30 @@ try {
       };
     }, time);
     const start = await sample(0);
-    for (let corner = 0; corner < 4; corner++) {
-      const vertical = await sample(corner * 80 + 20);
-      assert.ok(vertical.crossProgress[corner].vertical.length && vertical.crossProgress[corner].vertical.every(progress => progress > 0 && progress < 1), 'Each cross should draw its vertical stroke first.');
-      assert.ok(vertical.crossProgress[corner].horizontal.length && vertical.crossProgress[corner].horizontal.every(progress => progress === 1), 'The horizontal stroke must wait for the vertical stroke.');
-      const horizontal = await sample(corner * 80 + 60);
-      assert.ok(horizontal.crossProgress[corner].vertical.every(progress => progress === 0), 'Vertical strokes must finish before horizontal strokes.');
-      assert.ok(horizontal.crossProgress[corner].horizontal.every(progress => progress > 0 && progress < 1), 'The horizontal stroke should draw second.');
-      for (const [index, strokes] of horizontal.crossProgress.entries()) {
-        if (index === corner) continue;
-        assert.ok([...strokes.vertical, ...strokes.horizontal].every(progress => progress === (index < corner ? 0 : 1)), 'Crosses in a card must draw one at a time in clockwise order.');
-      }
-      assert.equal(horizontal.outlineProgress, 1, 'The outline must wait for all four crosses.');
-      assert.equal(horizontal.opacity, 0, 'The card must wait for the frame.');
+    // One pencil: strokes finish in order, and at most one is under way.
+    const strokesAt = state => state.crossProgress.flatMap(({ vertical, horizontal }) => [...vertical, ...horizontal]);
+    for (let time = 5; time < 640; time += 15) {
+      const state = await sample(time), strokes = strokesAt(state);
+      const drawing = strokes.findIndex(progress => progress > 0);
+      assert.ok(drawing === -1 || strokes.slice(drawing + 1).every(progress => progress === 1),
+        `Crosses must draw one stroke at a time, vertical first and clockwise (${time}ms).`);
+      const corner = Math.floor(time / 160);
+      assert.ok(state.crossProgress.every(({ vertical, horizontal }, index) => vertical.length && horizontal.length
+        && (index === corner || [...vertical, ...horizontal].every(progress => progress === (index < corner ? 0 : 1)))),
+        'Each cross must finish before the next begins.');
+      assert.equal(state.outlineProgress, 1, 'The outline must wait for all four crosses.');
+      assert.equal(state.opacity, 0, 'The card must wait for the frame.');
     }
-    const outline = await sample(420);
+    const outline = await sample(725);
     assert.ok(outline.crossProgress.every(strokes => [...strokes.vertical, ...strokes.horizontal].every(progress => progress === 0)), 'Crosses must finish before the outline.');
     assert.ok(outline.outlineProgress > 0 && outline.outlineProgress < 1, 'The outline should trace between the finished crosses.');
     assert.equal(outline.opacity, 0, 'The card must remain hidden until the outline finishes.');
-    const slide = await sample(625);
+    const slide = await sample(925);
     assert.equal(slide.outlineProgress, 0);
     assert.ok(slide.opacity > 0 && slide.opacity < 1 && slide.x < 0, 'The card should retain its left entrance after the frame finishes.');
     assert.deepEqual(slide.frame, start.frame, 'The frame must not slide with the card.');
     assert.deepEqual(slide.corners, start.corners, 'Crosses must stay fixed on their vertices throughout the reveal.');
-    const end = await sample(1000);
+    const end = await sample(1300);
     assert.equal(end.opacity, 1);
     assert.equal(end.x, 0);
     // Focusing a control skips the reveal, including its delayed slide.

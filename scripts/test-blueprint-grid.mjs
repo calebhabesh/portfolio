@@ -72,7 +72,8 @@ async function checkGrid(page) {
       attachment: background.backgroundAttachment, filter: background.filter,
       vignettes: ["::before", "::after"].map(name => getComputedStyle(document.querySelector(".page-vignette"), name).position),
       photo: rect(document.querySelector(".hero-headshot")),
-      photoCorners: [...document.querySelectorAll(".headshot-frame .project-frame-corner")].map(corner => {
+      photoCorners: ["top-left", "top-right", "bottom-left", "bottom-right"].flatMap(position =>
+        [...document.querySelectorAll(`.headshot-frame .project-frame-corner--${position}`)]).map(corner => {
         const bounds = rect(corner);
         return { x: bounds.x + bounds.width / 2, y: bounds.y + bounds.height / 2 };
       }),

@@ -17,7 +17,7 @@ const LOOKS = {
     sunDirection: direction(-0.55, 0.72, 0.62),
     sun: new THREE.Color(1, 1, 1), sky: { light: new THREE.Color(1, 1, 1), dark: new THREE.Color(1, 1, 1) },
     shadow: new THREE.Vector2(0.05, -0.03),
-    cracks: 0.9,
+    cracks: 1.2,
   },
   // `near` is the side the low sun shines from.
   golden: {
@@ -30,7 +30,7 @@ const LOOKS = {
     sun: new THREE.Color(1.5, 0.98, 0.52),
     sky: { light: new THREE.Color(0.92, 0.76, 0.66), dark: new THREE.Color(0.82, 0.66, 0.58) },
     shadow: new THREE.Vector2(0.17, -0.06),
-    cracks: 1.2,
+    cracks: 1.35,
   },
   night: {
     exposure: { light: 0.98, dark: 0.92 },
