@@ -554,6 +554,15 @@ export function applyTriplanarShader(material, textures, albedoTexture, scale = 
       const vec4 cEngravingArea = vec4(${[ENGRAVING.x, ENGRAVING.y, ENGRAVING.width, ENGRAVING.height].map((value) => value.toFixed(4)).join(", ")});
       uniform sampler2D uCracks;
       uniform vec2 uCrackLight;
+      // Must match RANGE in scripts/generate-emblem-cracks.mjs.
+      const float CRACK_RANGE = 0.02;
+      // How fast the walls close in with depth. Lower is deeper.
+      const float cCrackTaper = 0.17;
+
+      // Distance inside a crack's opening, negative out on the metal.
+      float crackInside(vec2 point, float lod) {
+        return (textureLod(uCracks, point * 0.5 + 0.5, lod).r * 2.0 - 1.0) * CRACK_RANGE;
+      }
 
       // 3D Oblique rotation & prime offset to completely eliminate mirror symmetry
       const mat3 cAsymRot = mat3(
@@ -627,17 +636,51 @@ export function applyTriplanarShader(material, textures, albedoTexture, scale = 
       float etched = smoothstep(0.05, 0.6, engravingDepth);
       diffuseColor.rgb = mix(diffuseColor.rgb, triColor.rgb * vec3(0.80, 0.74, 0.62), etched * 0.8);
 
-      // Hairline cracks run right through the plates. Shift them with depth, so
-      // they wander across the rim instead of crossing it in a straight line.
+      // Cracks run right through the plates. Shift them with depth, so they
+      // wander across the rim instead of crossing it in a straight line.
       float drift = sin(vTriPos.z * 27.0) + 0.45 * asin(sin(vTriPos.z * 88.0 + 1.0)) + 0.22 * asin(sin(vTriPos.z * 241.0));
-      vec2 crackUv = (vTriPos.xy + vec2(0.4, -0.9) * 0.010 * drift) * 0.5 + 0.5;
-      vec3 crack = texture2D(uCracks, crackUv).rgb;
+      vec2 crackPoint = vTriPos.xy + vec2(0.4, -0.9) * 0.010 * drift;
+      vec2 crackTexels = fwidth(vTriPos.xy) * 512.0;
+      float crackLod = clamp(log2(max(max(crackTexels.x, crackTexels.y), 1.0)), 0.0, 2.0);
       // Leave the name on the back whole.
-      crack.rg *= 1.0 - engravingInside.x * engravingInside.y * step(vTriNorm.z, 0.0);
-      float cracked = smoothstep(0.08, 0.45, crack.r);
-      // Tarnish gathers along each crack, which sets it off from bright metal.
-      diffuseColor.rgb *= 1.0 - 0.30 * smoothstep(0.25, 0.95, crack.g);
-      diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.006, 0.005, 0.004), cracked * 0.78);`
+      float crackKept = 1.0 - engravingInside.x * engravingInside.y * step(vTriNorm.z, 0.0);
+      float crackEdge = mix(-CRACK_RANGE, crackInside(crackPoint, crackLod), crackKept);
+      float crackSoftness = clamp(fwidth(crackEdge) * 0.6, 0.0004, 0.004);
+      float cracked = smoothstep(-crackSoftness, crackSoftness, crackEdge);
+
+      // Follow the line of sight down into the opening until it meets a wall.
+      // The walls lean together, so the distance to them sets each safe step.
+      vec3 crackFace = normalize(vTriNorm);
+      vec3 sight = normalize(-vViewPosition * vNormalMat);
+      float descent = max(dot(-sight, crackFace), 0.12);
+      float crackDepth = 0.0;
+      vec2 crackHit = crackPoint;
+      if (cracked > 0.0) {
+        float travelled = 0.0;
+        float closing = length(sight.xy) + cCrackTaper * descent;
+        for (int i = 0; i < 12; i += 1) {
+          float room = crackInside(crackPoint + sight.xy * travelled, crackLod) - cCrackTaper * descent * travelled;
+          if (room < 0.0002) break;
+          travelled += room / closing;
+        }
+        crackHit += sight.xy * travelled;
+        crackDepth = descent * travelled;
+      }
+      // The way toward the middle of the crack, which its walls and lips face.
+      vec2 crackSlope = vec2(0.0);
+      if (crackEdge > -0.010) {
+        vec2 reach = vec2(0.0025, 0.0);
+        crackSlope = vec2(
+          crackInside(crackHit + reach.xy, crackLod) - crackInside(crackHit - reach.xy, crackLod),
+          crackInside(crackHit + reach.yx, crackLod) - crackInside(crackHit - reach.yx, crackLod)) / (2.0 * reach.x);
+      }
+      // The broken edge is worn back a little and rolls into the crack.
+      float crackLip = smoothstep(-0.0065, 0.0, crackEdge) * (1.0 - cracked);
+      // Less of the sky reaches further down.
+      float crackShade = mix(0.34, 0.012, smoothstep(0.0, 0.028, crackDepth));
+      vec3 crackWall = mix(triColor.rgb, vec3(0.30, 0.19, 0.09), 0.25) * crackShade;
+      diffuseColor.rgb = mix(diffuseColor.rgb, triColor.rgb * 1.1 + vec3(0.03, 0.022, 0.012), crackLip * 0.55);
+      diffuseColor.rgb = mix(diffuseColor.rgb, crackWall, cracked);`
     );
 
     // Roughness: Smooth satin high points vs soft crevice shading
@@ -653,7 +696,7 @@ export function applyTriplanarShader(material, textures, albedoTexture, scale = 
       roughnessFactor = mix(satinRoughness, 0.65, creviceDirtR * 0.55);
       roughnessFactor = mix(roughnessFactor, 0.86, soilCoverage);
       roughnessFactor = mix(roughnessFactor, 0.26, etched * 0.8);
-      roughnessFactor = mix(roughnessFactor, 0.9, cracked);`
+      roughnessFactor = mix(mix(roughnessFactor, 0.42, crackLip * 0.6), 0.72, cracked);`
     );
 
     // Metalness: Conductive antique metal on crests, gentle decrease in crevices
@@ -668,7 +711,7 @@ export function applyTriplanarShader(material, textures, albedoTexture, scale = 
       float metallicConductance = mix(0.85, 0.90, highReliefM * 0.25);
       metalnessFactor = mix(metallicConductance, 0.52, creviceDirtM * 0.42);
       metalnessFactor = mix(metalnessFactor, 0.08, soilCoverage);
-      metalnessFactor = mix(metalnessFactor, 0.1, cracked);`
+      metalnessFactor = mix(metalnessFactor, 0.6, cracked);`
     );
 
     // Micro-porosity, gouge, and bag mark normal perturbation with correct triplanar projection
@@ -704,6 +747,9 @@ export function applyTriplanarShader(material, textures, albedoTexture, scale = 
       reliefSlope += engravingSlope;
       normal = normalize(normal - (viewGradient * uNormalStrength * (1.0 - engravingDepth * 0.6)
         + vNormalMat * vec3(reliefSlope, 0.0)) * faceDirection);
+      normal = normalize(normal + normalize(vNormalMat * vec3(crackSlope, 0.0001)) * length(crackSlope) * crackLip * 0.8);
+      vec3 crackNormal = normalize(vNormalMat * (vec3(crackSlope, 0.0) + crackFace * (cCrackTaper + 0.12)));
+      normal = normalize(mix(normal, crackNormal, cracked));
 
       // Widen highlights where the surface turns faster than the pixels can
       // show, so bevels and pits glow softly instead of sparkling.
@@ -716,20 +762,20 @@ export function applyTriplanarShader(material, textures, albedoTexture, scale = 
 
     // Something inside is still alive: gold light held in by the cracks. Slow
     // surges course from each crack's origin to its tip with a finer flicker
-    // riding on them, and leave it nearly dark in between. The light sits deep,
-    // so it shows best looking straight in.
+    // riding on them. It burns brightest at the bottom, climbs the walls, and
+    // spills a little over the metal beside the opening.
     shader.fragmentShader = shader.fragmentShader.replace(
       "#include <emissivemap_fragment>",
       `#include <emissivemap_fragment>
+      vec2 crackGlow = textureLod(uCracks, crackHit * 0.5 + 0.5, crackLod).gb * vec2(1.0, crackKept);
       float phase = dot(vTriPos.xy, vec2(2.1, 3.7));
-      float surge = pow(0.5 + 0.5 * sin(crack.b * 6.5 - uCrackLight.x * 1.15 + phase), 3.0);
-      float flicker = 0.5 + 0.5 * sin(crack.b * 21.0 - uCrackLight.x * 2.6 - phase * 2.0);
-      float energy = 0.18 + surge * (0.66 + 0.28 * flicker);
-      float lookingIn = abs(dot(normalize(vNormalMat * vTriNorm), normalize(vViewPosition)));
-      float held = uCrackLight.y * energy * (1.0 - 0.35 * crack.b) * mix(0.25, 1.0, lookingIn * lookingIn);
-      totalEmissiveRadiance += held * (
-        mix(vec3(1.0, 0.46, 0.07), vec3(1.0, 0.70, 0.16), surge) * 1.9 * smoothstep(0.45, 0.95, crack.r)
-        + vec3(1.0, 0.50, 0.09) * 0.24 * crack.g * crack.g);`
+      float surge = pow(0.5 + 0.5 * sin(crackGlow.x * 6.5 - uCrackLight.x * 1.15 + phase), 3.0);
+      float flicker = 0.5 + 0.5 * sin(crackGlow.x * 21.0 - uCrackLight.x * 2.6 - phase * 2.0);
+      float energy = 0.24 + surge * (0.66 + 0.28 * flicker);
+      float buried = smoothstep(0.010, 0.062, crackDepth);
+      totalEmissiveRadiance += uCrackLight.y * energy * (
+        mix(vec3(1.0, 0.42, 0.04), vec3(1.0, 0.62, 0.10), surge) * 2.0 * cracked * buried
+        + vec3(1.0, 0.50, 0.09) * 0.26 * crackGlow.y * crackGlow.y * (1.0 - cracked));`
     );
   };
 }

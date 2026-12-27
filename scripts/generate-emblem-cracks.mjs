@@ -1,8 +1,10 @@
-// Bakes the hairline cracks in the lion. Red holds a crack's depth, green the
-// reach of the light inside it, and blue how far along the crack a point lies,
-// from its origin to its tip. The shader projects the map straight through the
-// model, so each crack shows on both faces and across the rim. Rerun after
-// changing a path:  npm run generate:cracks
+// Bakes the cracks in the lion as a distance field. Red holds the distance to
+// the nearest crack wall, above half inside the opening and below it outside, and
+// green how far along the crack a point lies, from its origin to its tip, and blue
+// the reach of the light over the metal beside it. The
+// shader traces into the opening, so a wide crack is also a deep one. It projects
+// the map straight through the model, so each crack shows on both faces and across
+// the rim. Rerun after changing a path:  npm run generate:cracks
 import { writeFile } from "node:fs/promises";
 import sharp from "sharp";
 import { seededRandom } from "../src/maze-pathfinding.js";
@@ -10,48 +12,36 @@ import { seededRandom } from "../src/maze-pathfinding.js";
 // The map covers -1 to 1 in the model's own coordinates, like the relief maps.
 const SIZE = 1024, OVERSAMPLE = 2;
 const size = SIZE * OVERSAMPLE, unit = size / 2;
+// Distances up to this far from a wall are stored. Must match CRACK_RANGE in
+// src/emblem-textures.js.
+const RANGE = 0.02;
 // How far the light spreads over the metal beside a crack.
 const REACH = 0.05;
 // Scales every crack's width below. Lower is finer.
-const WEIGHT = 0.8;
+const WEIGHT = 1.55;
 const random = seededRandom(1974);
 
-// Scattered unevenly over every part of the lion, long ones among short. Each
-// starts on a rim or seam and stays inside one plate, and most die out there.
-// `fork` leaves the crack at a share of its length. The shader keeps them off the name
-// on the back.
+// Damage, not decoration: one break that tears across plates, a few strays of
+// very unequal size bunched toward it, and wide areas left whole. Resist evening
+// these out. `kinks` is how sharply a crack wanders and `splits` how many
+// splinters leave it. Add new ones at the end: each crack's shape depends on
+// those before it.
 const CRACKS = [
-  // Red, from the crown down.
-  { path: [[0.410, 0.940], [0.345, 0.840], [0.270, 0.790], [0.235, 0.715]], width: 0.0062 },
-  { path: [[0.710, 0.660], [0.645, 0.625], [0.612, 0.580]], width: 0.0050 },
-  { path: [[0.465, 0.400], [0.545, 0.340], [0.590, 0.350]], width: 0.0046 },
-  { path: [[0.845, 0.305], [0.752, 0.232], [0.716, 0.115], [0.668, 0.052], [0.654, -0.045]], width: 0.0072, tip: 0.003, fork: { at: 0.47, to: [[-0.052, -0.012], [-0.088, 0.022]] } },
-  { path: [[0.825, -0.240], [0.705, -0.270], [0.640, -0.205], [0.555, -0.195]], width: 0.0062 },
-  { path: [[0.335, -0.600], [0.420, -0.520], [0.495, -0.475]], width: 0.0055 },
-  { path: [[0.320, -0.650], [0.220, -0.700], [0.150, -0.660]], width: 0.0052 },
-  // Green, from the crown down.
-  { path: [[-0.065, 1.000], [-0.045, 0.920], [-0.022, 0.875]], width: 0.0046 },
-  { path: [[-0.095, 0.790], [-0.190, 0.785], [-0.250, 0.725], [-0.330, 0.745]], width: 0.0058 },
-  { path: [[-0.485, 0.760], [-0.455, 0.690], [-0.415, 0.655]], width: 0.0048 },
-  { path: [[-0.810, 0.290], [-0.705, 0.225], [-0.660, 0.150], [-0.595, 0.130]], width: 0.0068, fork: { at: 0.45, to: [[0.045, 0.030], [0.060, 0.075]] } },
-  { path: [[-0.885, -0.105], [-0.805, -0.060], [-0.765, -0.075]], width: 0.0050 },
-  { path: [[-0.450, -0.240], [-0.550, -0.200], [-0.610, -0.265], [-0.705, -0.235]], width: 0.0064, fork: { at: 0.55, to: [[0.012, -0.050], [-0.006, -0.095]] } },
-  { path: [[-0.605, -0.500], [-0.500, -0.470], [-0.440, -0.520], [-0.385, -0.490]], width: 0.0060 },
-  { path: [[-0.330, -0.720], [-0.225, -0.690], [-0.150, -0.745]], width: 0.0054 },
-  { path: [[0.480, -0.300], [0.565, -0.345], [0.610, -0.420]], width: 0.0052 },
-  // The gold face. Wider, since gold light stands out least on gold.
-  { path: [[0.385, 0.500], [0.345, 0.435], [0.350, 0.375], [0.290, 0.320]], width: 0.0090 },
-  { path: [[-0.335, 0.525], [-0.275, 0.450], [-0.300, 0.390], [-0.235, 0.330]], width: 0.0084 },
-  { path: [[0.025, 0.480], [0.055, 0.390], [0.015, 0.320], [0.050, 0.240]], width: 0.0088, fork: { at: 0.5, to: [[-0.045, -0.025], [-0.075, -0.075]] } },
-  { path: [[0.145, -0.030], [0.065, 0.010], [0.030, 0.080], [-0.040, 0.100]], width: 0.0080 },
-  { path: [[-0.515, 0.070], [-0.430, 0.030], [-0.385, -0.030], [-0.290, -0.050]], width: 0.0092, fork: { at: 0.45, to: [[0.040, 0.045], [0.085, 0.055]] } },
-  { path: [[0.515, 0.130], [0.420, 0.095], [0.375, 0.030], [0.285, 0.040]], width: 0.0086 },
-  { path: [[0.350, -0.190], [0.275, -0.165], [0.220, -0.225], [0.140, -0.210]], width: 0.0084 },
-  { path: [[-0.200, -0.365], [-0.165, -0.295], [-0.205, -0.235], [-0.160, -0.180]], width: 0.0082 },
-  { path: [[0.130, -0.600], [0.070, -0.525], [0.090, -0.465], [0.020, -0.430]], width: 0.0080 },
+  { path: [[0.870, 0.335], [0.735, 0.235], [0.610, 0.225], [0.455, 0.085], [0.345, 0.120], [0.265, 0.035]], width: 0.0104, kinks: 0.55, splits: 5 },
+  { path: [[0.690, 0.215], [0.715, 0.110], [0.665, 0.030]], width: 0.0050, kinks: 0.7, splits: 1 },
+  { path: [[0.440, 0.945], [0.395, 0.850], [0.405, 0.790]], width: 0.0058, kinks: 0.4, splits: 1 },
+  { path: [[-0.345, 0.520], [-0.285, 0.435], [-0.300, 0.350], [-0.245, 0.262]], width: 0.0082, kinks: 0.75, splits: 3 },
+  { path: [[-0.655, -0.420], [-0.560, -0.330], [-0.575, -0.215], [-0.490, -0.140]], width: 0.0046, kinks: 0.35, splits: 1 },
+  { path: [[-0.735, 0.165], [-0.690, 0.130], [-0.680, 0.095]], width: 0.0032, kinks: 0.6, splits: 0 },
+  { path: [[0.205, -0.375], [0.180, -0.315], [0.215, -0.270]], width: 0.0060, kinks: 0.8, splits: 1 },
+  // Carries the lower green crack out to the rim, meeting it at its own width.
+  { path: [[-0.830, -0.525], [-0.730, -0.485], [-0.655, -0.420]], width: 0.0070, tip: 0.0046, kinks: 0.4, splits: 0 },
+  { path: [[-0.375, 0.965], [-0.300, 0.865], [-0.325, 0.785], [-0.230, 0.705]], width: 0.0072, kinks: 0.6, splits: 2 },
+  { path: [[0.720, -0.610], [0.590, -0.520], [0.500, -0.555], [0.400, -0.455], [0.340, -0.475]], width: 0.0078, kinks: 0.5, splits: 2 },
 ];
 
-// Break a line into ever smaller, unevenly placed kinks, as metal tears.
+// Break a line into ever smaller, unevenly placed kinks. Later kinks are sharper
+// for their size, so the line runs nearly straight and then snaps aside.
 function fracture(points, roughness, rounds) {
   let path = points;
   for (let round = 0; round < rounds; round += 1) {
@@ -59,61 +49,86 @@ function fracture(points, roughness, rounds) {
       const next = path[index + 1];
       if (!next) return [point];
       const dx = next[0] - point[0], dy = next[1] - point[1];
-      const along = 0.35 + random() * 0.3, aside = (random() - 0.5) * roughness;
+      const along = 0.25 + random() * 0.5, aside = (random() - 0.5) * roughness;
       return [point, [point[0] + dx * along - dy * aside, point[1] + dy * along + dx * aside]];
     });
   }
   return path;
 }
 
-const strokes = CRACKS.flatMap(({ path, width, tip = 0, fork }) => {
-  const main = fracture(path, 0.55, 4);
-  const strokes = [{ path: main, from: width, to: tip, start: 0, end: tip ? 0.6 : 1 }];
-  if (fork) {
-    const [x, y] = main[Math.round((main.length - 1) * fork.at)];
-    strokes.push({ path: fracture([[x, y], ...fork.to.map(([dx, dy]) => [x + dx, y + dy])], 0.5, 3), from: 0.004, to: 0, start: fork.at, end: 1 });
+const lengthOf = (path) => path.slice(1).reduce((total, [x, y], index) => total + Math.hypot(x - path[index][0], y - path[index][1]), 0);
+
+// Give each point a half width. Broken metal gapes and pinches as it runs, and
+// narrows fastest close to the tip.
+function open(path, from, to) {
+  const total = lengthOf(path);
+  let run = 0;
+  return path.map(([x, y], index) => {
+    if (index) run += Math.hypot(x - path[index - 1][0], y - path[index - 1][1]);
+    const progress = run / total;
+    const gape = index && index < path.length - 1 ? 0.68 + random() * 0.55 : 1;
+    return { x, y, progress, half: (to + (from - to) * (1 - progress) ** 0.7) * gape };
+  });
+}
+
+// Splinters leave a crack forward at a sharp angle, on either side, and take less
+// of its width each time they split.
+function splinter(points, length, start, end, count, strokes) {
+  for (let branch = 0; branch < count; branch += 1) {
+    const side = random() < 0.5 ? -1 : 1;
+    const at = 0.12 + random() * 0.76;
+    const index = Math.max(1, Math.min(points.length - 2, Math.round(at * (points.length - 1))));
+    const { x, y, half, progress } = points[index];
+    const before = points[Math.max(0, index - 3)], after = points[Math.min(points.length - 1, index + 3)];
+    const angle = Math.atan2(after.y - before.y, after.x - before.x) + side * (0.55 + random() * 0.6);
+    const reach = length * (0.07 + random() ** 2 * 0.27), bend = angle - side * (0.2 + random() * 0.35);
+    const middle = [x + Math.cos(angle) * reach * 0.5, y + Math.sin(angle) * reach * 0.5];
+    const tip = [middle[0] + Math.cos(bend) * reach * 0.5, middle[1] + Math.sin(bend) * reach * 0.5];
+    const child = open(fracture([[x, y], middle, tip], 0.45, 2), half * 0.62, 0);
+    const childStart = start + (end - start) * progress;
+    strokes.push({ points: child, start: childStart, end: 1 });
+    if (count > 1 && random() < 0.6) splinter(child, reach * 1.6, childStart, 1, 1, strokes);
   }
+}
+
+const strokes = CRACKS.flatMap(({ path, width, tip = 0, kinks, splits }) => {
+  const line = fracture(path, kinks, 3), main = open(line, width * WEIGHT, tip * WEIGHT);
+  const strokes = [{ points: main, start: 0, end: 1 }];
+  splinter(main, lengthOf(line), 0, 1, splits, strokes);
   return strokes;
 });
 
-const depth = new Float32Array(size * size), light = new Float32Array(size * size), along = new Float32Array(size * size);
-for (const { path, from, to, start, end } of strokes) {
-  const points = path.map(([x, y]) => [(x + 1) * unit, (1 - y) * unit]);
-  const lengths = [0];
+const nearest = new Float32Array(size * size).fill(-1), along = new Float32Array(size * size), light = new Float32Array(size * size);
+for (const { points, start, end } of strokes) {
   for (let index = 1; index < points.length; index += 1) {
-    lengths.push(lengths[index - 1] + Math.hypot(points[index][0] - points[index - 1][0], points[index][1] - points[index - 1][1]));
-  }
-  const margin = REACH * unit;
-  for (let index = 1; index < points.length; index += 1) {
-    const [ax, ay] = points[index - 1], [bx, by] = points[index];
-    const span = lengths[index] - lengths[index - 1];
+    const a = points[index - 1], b = points[index];
+    const ax = (a.x + 1) * unit, ay = (1 - a.y) * unit, bx = (b.x + 1) * unit, by = (1 - b.y) * unit;
+    const span = (bx - ax) ** 2 + (by - ay) ** 2;
+    const margin = (REACH + Math.max(a.half, b.half)) * unit;
     for (let y = Math.max(0, Math.floor(Math.min(ay, by) - margin)); y < Math.min(size, Math.max(ay, by) + margin); y += 1) {
       for (let x = Math.max(0, Math.floor(Math.min(ax, bx) - margin)); x < Math.min(size, Math.max(ax, bx) + margin); x += 1) {
-        const t = Math.max(0, Math.min(1, ((x - ax) * (bx - ax) + (y - ay) * (by - ay)) / (span * span)));
+        const t = Math.max(0, Math.min(1, ((x - ax) * (bx - ax) + (y - ay) * (by - ay)) / span));
         const distance = Math.hypot(x - ax - (bx - ax) * t, y - ay - (by - ay) * t) / unit;
-        const progress = (lengths[index - 1] + span * t) / lengths.at(-1);
-        const half = (from + (to - from) * progress) * WEIGHT;
+        const half = a.half + (b.half - a.half) * t, value = half - distance;
         const i = y * size + x;
-        // A thin crack is also shallow, so it fades out instead of ending bluntly.
-        const strength = Math.min(1, half / 0.003);
-        depth[i] = Math.max(depth[i], Math.max(0, 1 - distance / Math.max(half, 0.0012)) * strength);
-        const glow = Math.max(0, 1 - distance / REACH) ** 3 * strength;
-        if (glow > light[i]) {
-          light[i] = glow;
-          along[i] = start + (end - start) * progress;
-        }
+        // A thin crack holds less light.
+        light[i] = Math.max(light[i], Math.max(0, 1 - distance / REACH) ** 3 * Math.min(1, half / 0.006));
+        if (value <= nearest[i]) continue;
+        nearest[i] = value;
+        along[i] = start + (end - start) * (a.progress + (b.progress - a.progress) * t);
       }
     }
   }
 }
 
 const pixels = Buffer.alloc(size * size * 3);
-for (let i = 0; i < depth.length; i += 1) {
-  pixels[i * 3] = Math.round(depth[i] * 255);
-  pixels[i * 3 + 1] = Math.round(light[i] * 255);
-  pixels[i * 3 + 2] = Math.round(along[i] * 255);
+for (let i = 0; i < nearest.length; i += 1) {
+  pixels[i * 3] = Math.round(Math.max(0, Math.min(1, 0.5 + nearest[i] / (2 * RANGE))) * 255);
+  pixels[i * 3 + 1] = Math.round(along[i] * 255);
+  pixels[i * 3 + 2] = Math.round(light[i] * 255);
 }
-const packed = await sharp(pixels, { raw: { width: size, height: size, channels: 3 } }).resize(SIZE, SIZE)
-  .webp({ quality: 88, effort: 6, smartSubsample: true }).toBuffer();
+// Lossy compression would ripple the walls.
+const packed = await sharp(pixels, { raw: { width: size, height: size, channels: 3 } }).resize(SIZE, SIZE, { kernel: "linear" })
+  .webp({ lossless: true, effort: 6 }).toBuffer();
 await writeFile(new URL("../src/assets/emblem-textures/cracks.webp", import.meta.url), packed);
 console.log(`Cracked the lion in ${CRACKS.length} places (${(packed.length / 1024).toFixed(1)} KiB).`);

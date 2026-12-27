@@ -3,7 +3,7 @@ import { GRAVITY, INERTIA } from "./emblem-motion.js";
 // The lion turns to face a cursor that comes near, then drifts back to its spin.
 export const MAX_YAW = 0.8;
 export const MAX_PITCH = 0.45;
-export const MAX_TURN_SPEED = 1.6;
+export const MAX_TURN_SPEED = 2.6;
 export const STILL_SECONDS = 3;
 // After a release, let the throw play out before the lion reacts.
 export const REST_SECONDS = 0.5;
@@ -14,10 +14,10 @@ const BALANCED_SPIN = 2;
 // It braces against a leftover sideways rock, which dies sooner than on its own.
 const BRACED_DAMPING = 3;
 // Ignore a cursor that is only passing by.
-const NOTICE_SECONDS = 0.15;
-// Heavy enough to start slowly, and damped so it settles without swinging past.
-const APPROACH = 1.8;
-const RESPONSE = 6.5;
+const NOTICE_SECONDS = 0.12;
+// Quick, like a hunter, but heavy enough to gather speed, and damped so it settles without swinging past.
+const APPROACH = 2.8;
+const RESPONSE = 10;
 const SPIN_RESPONSE = 1.5;
 // Treat the cursor as this far in front of the lion's center, in scene units.
 // Nearer makes it turn further for the same cursor.

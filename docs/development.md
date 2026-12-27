@@ -205,7 +205,7 @@ To regenerate individual assets:
 - `npm run generate:textures`: bake the procedural surface maps into WebP textures.
 - `npm run generate:branches`: bake the wooden limbs along the gutters' edges.
 - `npm run generate:engraving`: bake ካሌብ, scratched by hand into the back of the lion. It needs Noto Sans Ethiopic installed, so builds use the committed texture. `src/emblem-engraving.js` sets its place and size.
-- `npm run generate:cracks`: bake the hairline cracks. The script lists each path. The light inside them is drawn in `src/emblem-textures.js`; its strength by time of day is `cracks` in `src/emblem-lighting.js`. Reduced motion holds it steady.
+- `npm run generate:cracks`: bake the cracks as distances to their walls. The script lists each main path and splinters it. The depth, walls and light inside them are drawn in `src/emblem-textures.js`; its strength by time of day is `cracks` in `src/emblem-lighting.js`. Reduced motion holds it steady.
 - `npm run generate:relief`: bake a soft dome for each flat segment of the optimized model, so light rolls over it.
 
 Production builds run collision generation, packing, texture generation, and
